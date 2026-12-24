@@ -22,7 +22,7 @@ For each repository:
 
 | Stage | What it does |
 |---|---|
-| **Clone** | Shallow, outside your project, read-only. Repos shipping `CLAUDE.md`/`AGENTS.md` are refused. |
+| **Clone** | Shallow, outside your project, read-only. `CLAUDE.md`, `AGENTS.md` and similar files are quarantined and listed in the report. |
 | **Analyze** | Reads the code to enumerate specific, checkable claims with exact quotes and `file:line`. |
 | **Verify** | Three agents in parallel, each with a **disjoint** evidence surface. |
 | **Spot-check** | Live stats, advisories, deprecation, successor projects. |
@@ -60,9 +60,10 @@ found nothing wrong.
 Groundtruth reads repositories it does not control and hands the results to language models, so the
 input is hostile by default. Four layers, in the order of what they actually buy:
 
-1. **Structure** — clones live outside the project tree, repos carrying harness control files are
-   refused outright, clones are read-only, and no agent holds `Write` or `Edit`. This is the real
-   boundary, and no settings file can switch it off.
+1. **Structure** — clones live outside the project tree, and cloning into the project is refused.
+   Files that instruct an AI agent are moved out of the working copy before anything reads it. Clones
+   are read-only, and no agent holds `Write` or `Edit`. This is the real boundary, and no settings
+   file can switch it off.
 2. **Validation** — agents emit JSON, never markdown, and cited files must exist. This defeats
    output-format forgery, which no instruction-level defence can touch: a README containing a block
    shaped like Groundtruth's own output is *data shaped like output*, not an instruction.
@@ -109,7 +110,9 @@ you can commit one, share it, or drop it into a review.
 
 State — clones, payloads, registry, run history — lives under `.claude/groundtruth/` and is
 git-ignored. Override the location with `GROUNDTRUTH_STATE_DIR`; clones move independently via
-`GROUNDTRUTH_CLONE_DIR`, because they must never sit inside a project tree.
+`GROUNDTRUTH_CLONE_DIR`, because they must never sit inside a project tree. That includes running from
+your home folder, which contains the default location: start in a project folder, or point
+`GROUNDTRUTH_CLONE_DIR` outside.
 
 ## Configuration
 
@@ -172,7 +175,7 @@ without Claude Code installed. `skills/analyze/SKILL.md` already follows the por
 layout and is consumable by other hosts that read it.
 
 Subagents are Claude Code specific. A host without subagents gets the orchestrator and the
-deterministic core — clones, validation, injection refusal, rendering — which is where the security
+deterministic core — clones, quarantine, validation, rendering — which is where the security
 guarantees and the tier enforcement live. Porting the fan-out means writing an adapter, not changing
 the pipeline.
 

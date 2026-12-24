@@ -5,6 +5,26 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] — 2026-12-24
+
+The documentation said a repository shipping `CLAUDE.md` or `AGENTS.md` is refused. Since 0.2.0 those files are quarantined and the repository is analysed. This release corrects every place that said otherwise, and closes the holes that would have made the corrected text untrue as well.
+
+### Fixed
+
+- **Control files are quarantined wherever they are.** Files inside `vendor/`, `node_modules/`, `dist/`, `build/` and `target/`, files nested more than 12 folders deep, and files under another capitalisation such as `claude.md` stayed in the working copy without a word. On a Mac's default volume, `claude.md` is the same file as `CLAUDE.md`.
+- **The quarantine record survives a repeat visit.** Reusing a clone overwrote the record with an empty list, so a report rendered after the second visit no longer said that anything had been removed, and the visit after that cloned the repository again for no reason.
+- **A true claim about quarantined files is no longer at risk of being called false.** A repository that says it ships three skills, and keeps them in `.claude/skills/`, had none left to count. The record now lists what a quarantined folder held, the agents receive it, and they are told to call such a claim `unverifiable`.
+- **`README.md`, `SECURITY.md`, `EVALUATION.md`, the orchestrator and the report's own methodology text describe quarantine**, and a layout check fails if one of them goes back to promising refusal.
+
+### Security
+
+- **Cloning stops if the clone directory is inside the directory the session runs in.** That placement is what keeps a repository's instruction files from being loaded, and `GROUNDTRUTH_CLONE_DIR` could undo it silently. Starting a session in your home folder now stops too, because the default clone location is under it: start in a project folder, or set `GROUNDTRUTH_CLONE_DIR`.
+- **A symlink that leaves the clone from inside a vendored or build folder is refused.** The walk never looked there.
+
+### Added
+
+- **`state.mjs manifest <owner.repo>`** prints the commit that was cloned and what quarantine removed.
+
 ## [0.2.0] — 2026-10-06
 
 First release. The pipeline clones a repository and adjudicates the claims that repository makes about itself against its implementation code, so every verdict carries an evidence tier and a file citation, and anything no verifier could settle is counted rather than dropped.

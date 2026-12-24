@@ -522,6 +522,24 @@ check('the release path is wired the way the org wires it', () => {
   return 'release on published-release, provenance, rerunnable, checklist present';
 });
 
+check('no document says control files get a repository refused', () => {
+  // 0.2.0 changed the policy from refusing a repo that ships CLAUDE.md or AGENTS.md to quarantining those
+  // files, and five documents kept promising the old behaviour, SECURITY.md among them. A security page
+  // that describes a control the code does not have is worse than one that omits it.
+  const documents = ['README.md', 'SECURITY.md', 'EVALUATION.md', 'skills/analyze/SKILL.md', 'core/lib/render.mjs', 'scripts/scrub-read.mjs'];
+  const subject = /control[- ]files?|control[- ]dir|CLAUDE\.md|AGENTS\.md|\.claude\/|instruction files?|hostile (?:fixture )?repo\b/i;
+  const verdict = /\b(?:refus(?:e|es|ed)|reject(?:s|ed)?)\b/i;
+  const bad = [];
+  for (const file of documents) {
+    const text = readFileSync(join(ROOT, file), 'utf8').replace(/\s*\n\s*(?:\/\/\s*)?(?![-|#\n\s])/g, ' ');
+    for (const sentence of text.split(/(?<=[.;])\s|\n/)) {
+      if (subject.test(sentence) && verdict.test(sentence)) bad.push(`${file}: ${sentence.trim().slice(0, 100)}`);
+    }
+  }
+  if (bad.length) throw new Error(`these are quarantined, not refused:\n      ${bad.join('\n      ')}`);
+  return `${documents.length} documents agree with the code`;
+});
+
 check('every agent that judges claims is told what was quarantined', () => {
   // Without the list, "ships 3 skills" checked against a repo whose skills sat in .claude/skills finds
   // none and calls a true claim false.

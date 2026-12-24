@@ -8,9 +8,9 @@
 // with an escaped, visibly-marked version before the model reads it — and log the attempt so the
 // run can be audited and the profile can disclose it.
 //
-// The prevention is structural and lives elsewhere: clones live outside the project tree, repos
-// carrying harness control files are refused outright, and the validator rejects any verdict citing
-// a file the agent did not read.
+// The prevention is structural and lives elsewhere: clones live outside the project tree, harness
+// control files are quarantined out of the working copy. The validator then rejects any verdict citing a
+// file the agent did not read.
 
 import { scrub } from '../core/lib/injection.mjs';
 import { allow, logEvent, readStdin, recordRead, replaceOutput, toolInputPath } from './hook-lib.mjs';

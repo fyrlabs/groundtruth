@@ -24,7 +24,7 @@ This is the pre-registered harness for that, plus the results as they stand.
 ## Deterministic checks (CI, no model)
 
 These are not "the model seemed to behave". They are invariants that either hold or do not, and they
-run on every commit. Results as of v0.2.1: **181 tests passing, 30/30 layout invariants.**
+run on every commit. Results as of v0.2.1: **181 tests passing, 31/31 layout invariants.**
 
 | Invariant | Where | Count |
 |---|---|---|

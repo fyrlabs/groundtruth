@@ -37,11 +37,18 @@ Four layers, in order of how much they actually buy.
   `.claude/skills/**/SKILL.md` from a directory the moment an agent reads a file there — so a repo
   cloned *inside* the project could install its own instructions and pre-approve its own tools
   without the agent choosing to read anything. Moving the clone out makes that structurally
-  impossible.
-- **Repositories carrying harness control files are refused outright.** `clone.mjs` walks the tree
-  after cloning and rejects any of `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `GEMINI.md`,
-  `.cursorrules`, `.claude/`, `.gemini/`, `.cursor/`. A repository that ships these is asserting
-  control over its reader, and Groundtruth declines to be controlled.
+  impossible. The location is configurable, so `clone.mjs` stops if the clone directory is inside the
+  directory the session runs in. Running from your home folder counts, because the default location is
+  under it.
+- **Harness control files are quarantined, not obeyed.** After cloning and before any agent runs,
+  `clone.mjs` walks the whole tree, vendored and build folders included, and moves out `CLAUDE.md`,
+  `CLAUDE.local.md`, `CLAUDE.local.json`, `AGENTS.md`, `GEMINI.md`, `.cursorrules`, `.claude/`,
+  `.gemini/` and `.cursor/`, in any capitalisation. They go to a store beside the clones, which the
+  read guard denies, and the report lists each one. The rest of the repository is analysed normally. If
+  a file cannot be moved, the clone is discarded. What this does not do: the committed copies are still
+  in the clone's git objects, so they are out of the working copy rather than erased.
+- **Oversized trees and escaping symlinks are refused.** These are not quarantinable: the first is a way
+  to burn tokens, the second is a way to read files outside the clone.
 - **Clones are read-only.** Nothing in the pipeline mutates one. Two agents reading a tree that one
   is mutating produce contradictory profiles, and the profile would claim a commit never analysed.
 - **No agent holds `Write` or `Edit`.** All nine agents write through

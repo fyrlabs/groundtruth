@@ -1,7 +1,7 @@
 // Prompt-injection detection and scrubbing.
 //
 // This is detection, not prevention — the prevention is structural (clone outside the project tree,
-// refuse control files, deny reads under the clone root for instruction-shaped paths). What this
+// quarantine control files, deny reads under the clone root for instruction-shaped paths). What this
 // module buys is evidence: which repos attempted injection, so a run can be audited, and so the
 // scrubbed text an agent sees is not the raw payload.
 //

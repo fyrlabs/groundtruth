@@ -4,7 +4,7 @@
 // IMPORTANT, and stated plainly because it is easy to overstate: **hooks are advisory.** A
 // project-level .claude/settings.json can set disableAllHooks, which turns off user, project,
 // local and plugin hooks alike. Only managed settings survive that. So the structural defences —
-// cloning outside the project tree, refusing control files, agent tool grants, and validator
+// cloning outside the project tree, quarantining control files, agent tool grants, and validator
 // enforcement — are the real boundary, and these hooks are defence in depth on top of them.
 
 import { appendFileSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';

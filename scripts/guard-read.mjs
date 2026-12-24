@@ -4,8 +4,8 @@
 // This is the structural half of the injection defence. The host harness loads a CLAUDE.md or
 // .claude/skills/**/SKILL.md from a directory the moment an agent reads a file there — so a repo
 // cloned inside the project tree would be able to install its own instructions, and pre-approve
-// its own tools, without the agent choosing to read anything. Clone hardening refuses such repos,
-// and clone.mjs keeps clones out of the tree; this hook stops a path from reaching them anyway.
+// its own tools, without the agent choosing to read anything. Clone hardening keeps clones out of the
+// tree and quarantines those files; this hook stops a path from reaching one anyway.
 //
 // It also blocks reads of the harness's own configuration, which is the self-escalation half of the
 // same attack: an agent that can rewrite skills/ or settings.json does not need to inject anything
