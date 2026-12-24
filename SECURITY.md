@@ -59,6 +59,10 @@ Four layers, in order of how much they actually buy.
   remote lists, and git is given the resulting 40-character commit id, so a name shaped like an option
   never reaches it. A tag wins over a branch of the same name. Git's own `clone --branch` does the
   opposite, which lets anyone who can push a branch replace the code behind a release name.
+- **The advisory check is out of an agent's reach.** `dependencies.mjs` parses lockfiles as text, sends
+  package names and versions to one fixed address, and writes a record that `write-payload.mjs` does not
+  accept. An injected agent therefore cannot file a clean result, and a check that did not finish is
+  recorded and printed as not checked.
 - **Git operations are read-only.** `clone.mjs` fetches a single commit, with your personal git hooks and
   Git LFS downloads switched off. `drift.mjs` uses `git ls-remote`, and
   when the commit has changed it reads the version manifests and changelog through a temporary clone with
@@ -151,6 +155,11 @@ Stated plainly, because a tool that overstates its guarantees is worse than one 
   and records it, so a benign-today result can be reported on a repo that turns hostile at its next
   release. Read the recorded SHA; do not assume the current HEAD matches it. A tag can be moved after the
   fact, and only the next drift check notices.
+- **What the advisory check sends.** Names and versions of locked public packages go to osv.dev, which can
+  see your network address. For a private repository that is a disclosure. Set
+  `GROUNDTRUTH_ADVISORIES=off` to send nothing.
+- **Vulnerabilities nobody has published.** A clean dependency check means no listing was found for those
+  versions on that day.
 - **The published package.** A tag names source code. What a registry serves under the same version number
   may have been built from something else, and Groundtruth does not compare them.
 - **Live data decays.** Stars, commit dates, and issue counts are point-in-time. Each carries an

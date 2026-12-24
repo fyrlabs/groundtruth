@@ -119,8 +119,9 @@ The template is `agents/spot-checker.md` — small, bounded, and easy to read. R
 
 A stage is only correct if its **output is persisted**, not just its status. The original design
 recorded ✅ for work whose payload existed only in a dying context window, so resume skipped analysis
-that had never run — a success marker over a total miss. Any new stage writes through
-`write-payload.mjs` and declares its schema.
+that had never run — a success marker over a total miss. Any new stage an agent fills writes through
+`write-payload.mjs` and declares its schema. A stage computed by a script must *not* be accepted there:
+agents can call it, so accepting `dependencies` would let an injected one file a clean advisory check.
 
 ## Verification discipline
 

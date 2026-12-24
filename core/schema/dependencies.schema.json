@@ -1,0 +1,239 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "groundtruth://dependencies",
+  "title": "Dependencies",
+  "description": "What a repository locks and which of those versions an advisory lists. Written by scripts/dependencies.mjs only; no agent can write it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "sha",
+    "lockfiles",
+    "unchecked",
+    "packages",
+    "advisories"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "lockfiles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "ecosystem",
+          "packages"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "ecosystem": {
+            "enum": [
+              "crates.io",
+              "npm"
+            ]
+          },
+          "packages": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unreadable": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "unchecked": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Lockfiles that were found and not read."
+    },
+    "packages": {
+      "type": "array",
+      "maxItems": 40000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ecosystem",
+          "name",
+          "version",
+          "from"
+        ],
+        "properties": {
+          "ecosystem": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 214
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "from": {
+            "enum": [
+              "registry",
+              "git",
+              "local",
+              "other"
+            ],
+            "description": "Only registry versions can be compared."
+          },
+          "direct": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "dev": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Null when the lockfile does not say."
+          },
+          "prerelease": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "advisories": {
+      "type": "object",
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "checked",
+            "not-checked",
+            "no-lockfile"
+          ],
+          "description": "Only 'checked' supports a statement about how many advisories there are."
+        },
+        "reason": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "checked_at": {
+          "type": "string"
+        },
+        "compared": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "later_attempt": {
+          "type": "object",
+          "description": "A newer check that did not finish. The result is the last one that did."
+        },
+        "found": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "ecosystem",
+              "name",
+              "version",
+              "id",
+              "kind"
+            ],
+            "properties": {
+              "ecosystem": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "direct": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "dev": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "aliases": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "summary": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "kind": {
+                "enum": [
+                  "malicious",
+                  "vulnerability",
+                  "notice"
+                ]
+              },
+              "notice": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "rating": {
+                "enum": [
+                  "critical",
+                  "high",
+                  "moderate",
+                  "low",
+                  null
+                ],
+                "description": "Null when the database states none in words. Never computed."
+              },
+              "fixed": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "published": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -178,6 +178,16 @@ would mark a true claim false.
 
 Failures mark that repo `clone_failed` in state and do not halt the run.
 
+Then read what each cloned repo locks, and compare it with published security advisories. No model is
+involved:
+
+```bash
+node ${CLAUDE_PLUGIN_ROOT}/scripts/dependencies.mjs <owner.repo> [<owner.repo> ...]
+```
+
+`UNCHECKED` means the comparison did not happen, usually because the service could not be reached. Say so
+to the user in those words. It is never the same as "no advisories", and it does not halt the run.
+
 ## Step 2B — Discovery (only when there were no targets)
 
 Dispatch `groundtruth:discovery` (tier: fast), then `groundtruth:triage` (tier: fast).
@@ -218,6 +228,13 @@ not bookkeeping.
 
 To analyse a different version of a known repository, run `clone.mjs <url>@<version>`. Its earlier results
 are archived, not merged.
+
+Then refresh the advisory check for every known repo, including the ones with `NO_DRIFT`. New advisories
+are published for old code, so an unchanged repo can have a changed answer:
+
+```bash
+node ${CLAUDE_PLUGIN_ROOT}/scripts/dependencies.mjs --all
+```
 
 `UNKNOWN_DRIFT` exists because a network blip used to trigger a full re-analysis. Never guess.
 
@@ -270,6 +287,15 @@ Each gets a **disjoint** evidence surface:
 | `groundtruth:technical-verifier` | manifests, `src/`, `tests/`, CI config | git metadata, web |
 | `groundtruth:community-verifier` | `LICENSE`, `NOTICE`, git metadata, GitHub API | source files |
 | `groundtruth:conflicts-verifier` | installers, adapters, hook definitions, entry points | the other verifiers' outputs |
+
+Give the conflicts-verifier `DEPENDENCY_MANIFEST` as well, which is the output of:
+
+```bash
+node ${CLAUDE_PLUGIN_ROOT}/scripts/dependencies.mjs --manifest <owner.repo>
+```
+
+Advisories are not in it. The renderer prints them straight from the script's record, and no agent is asked
+to repeat, rank or explain them away.
 
 Disjointness is not a style preference. Verifiers sharing inputs fail together, and the reconciler
 would report their agreement as strong evidence.

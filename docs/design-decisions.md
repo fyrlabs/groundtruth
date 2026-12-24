@@ -460,3 +460,38 @@ archives the earlier results instead.
 projects, so two projects that want different versions of one repository take turns: rendering stops and
 names the `--restore` command that puts the clone back. A tag whose name contains a comma has to be given as
 a commit id.
+
+---
+
+## 17. Locked dependencies are compared with advisories by a script, and an unfinished check is never clean
+
+**Decision.** `scripts/dependencies.mjs` reads the root lockfiles, records every locked version, and compares
+those from public registries with OSV. The result is rendered from its own record, in its own section, apart
+from claim tiers. No agent writes it, and `write-payload.mjs` refuses the stage. It runs on every visit,
+including for repositories whose commit has not changed. It is on by default, and `GROUNDTRUTH_ADVISORIES=off`
+stops anything being sent.
+
+**Reasoning.** Whether version 1.0.154 falls in a published range is arithmetic, so a model adds only a chance
+of being wrong or being talked round. The conflicts-verifier had asked for a `DEPENDENCY_MANIFEST` since it was
+written and nothing built one, and an advisory found by the live check had no field in the profile, so it
+reached the reader only if the reconciler mentioned it.
+
+The failure worth designing against is silence. A check that could not reach the service, read the lockfile, or
+match the reply to the question says "not compared", with the reason. When an earlier check did finish, it stays,
+dated, with a note that a later one did not.
+
+**What the result does not mean.** A locked version in an advisory's range is a fact about a version. Whether the
+project calls the affected code is not decided, and the report says so. For npm, the lockfile in a repository is
+usually not what someone installing the package gets. Ratings are printed only where the database states one in
+words, because working one out from a scoring vector would present this tool's arithmetic as theirs.
+
+**Alternatives considered.** Running `npm audit` or `cargo audit`: rejected, that executes a package manager
+inside an untrusted tree and needs one installed. Downloading an advisory database: rejected for now, npm's alone
+is far larger than everything else this tool fetches. Off by default: rejected, a check people have to find does
+not run. Reading every lockfile format at once: rejected, `Cargo.lock` and `package-lock.json` need no YAML
+parser, and the rest are named in the report as not read. Lockfiles below the root: named, not read, because an
+example project's dependencies are not the project's.
+
+**Tradeoff.** Package names and versions leave the machine, which for a private repository is a disclosure.
+Packages pulled from git or a private registry cannot be compared and are counted as such. The service is run by
+someone else, and it can change or be down.

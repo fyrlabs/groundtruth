@@ -63,7 +63,7 @@ const GUARDRAILS = {
       allowRead: [],
     },
     network: {
-      allowedDomains: ['api.github.com', 'github.com', 'raw.githubusercontent.com', 'registry.npmjs.org', 'pypi.org'],
+      allowedDomains: ['api.github.com', 'github.com', 'raw.githubusercontent.com', 'registry.npmjs.org', 'pypi.org', 'api.osv.dev'],
       strictAllowlist: true,
     },
   },

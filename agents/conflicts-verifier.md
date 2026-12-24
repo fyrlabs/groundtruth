@@ -17,7 +17,9 @@ already in the user's toolchain?
 - `REPO_KEY`, `REPO_PATH`, `REPO_URL`
 - `ANALYSIS`: the analyzer's `analysis.json`
 - `REGISTRY_SUMMARY`: other tools already profiled — their command names, install paths, governance patterns
-- `DEPENDENCY_MANIFEST`: dependency names and exact versions, derived from the manifests
+- `DEPENDENCY_MANIFEST`: direct and pre-release dependencies with their locked versions, read from the
+  lockfiles by a script. `direct` and `dev` are null when the lockfile does not say. An empty `packages`
+  with entries in `not_read` means the lockfile format is not supported, so use the packaging manifests
 - `QUARANTINED`: files and folders moved out of the clone before you ran, with the names of what each
   folder held, or an empty list
 

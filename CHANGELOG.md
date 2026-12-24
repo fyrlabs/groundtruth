@@ -5,6 +5,23 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] — 2026-12-24
+
+The report now says which locked dependencies are listed in a published security advisory.
+
+### Added
+
+- **A dependency check**, run by a script with no model involved. It reads `Cargo.lock` and `package-lock.json` (or `npm-shrinkwrap.json`) at the root of the repository, compares every version from a public registry with [osv.dev](https://osv.dev), and prints what is listed: vulnerabilities, malicious packages, and notices such as "unmaintained", with the version that fixes each one.
+- **It says what it could not compare.** Packages from git, local folders and other registries are counted, and lockfiles in other formats are named. When the check cannot finish, the report says it was not checked and why. It never prints a clean result for a check that did not happen.
+- **It runs on every visit**, also when the repository has not changed, because new advisories are published for old code.
+- **`GROUNDTRUTH_ADVISORIES=off`** sends nothing. By default, the names and versions of locked public packages are sent to osv.dev. The repository's name is not.
+- **Advisories about the project itself appear in the report.** The live check looked for them, and the profile had nowhere to put them.
+
+### Changed
+
+- **The conflicts-verifier receives the dependency list its instructions asked for.** Nothing built it before.
+- **The optional guardrails allow `api.osv.dev`.** If you applied them earlier, run `node scripts/install-guardrails.mjs` again, or the check will report that it could not reach the service.
+
 ## [0.3.0] — 2026-12-24
 
 You can check the version you would install, and the report says which one it looked at.

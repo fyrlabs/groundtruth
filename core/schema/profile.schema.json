@@ -528,6 +528,14 @@
         }
       }
     },
+    "dependencies": {
+      "type": "object",
+      "description": "The locked dependency check. Populated from dependencies.json (see dependencies.schema.json), not authored by the reconciler."
+    },
+    "live": {
+      "type": "object",
+      "description": "Advisories about the project itself, from the spot-checker's payload. Folded in when rendering, not authored by the reconciler."
+    },
     "quarantined_control_files": {
       "type": "array",
       "maxItems": 100,

@@ -342,7 +342,10 @@ check('the resumable stage list and the write gate agree on stage names', () => 
     }
   }
   // Nothing resumable may be a name the gate can never write, or it is complete by definition.
-  const writable = new Set([...validated, 'clone', 'render']);
+  // `dependencies` has its own script and stays out of the gate: an agent can call write-payload.mjs, and
+  // this is the stage that says "no advisories found".
+  if (validated.includes('dependencies')) throw new Error('write-payload.mjs accepts "dependencies", so an injected agent could report a clean dependency check');
+  const writable = new Set([...validated, 'clone', 'dependencies', 'render']);
   for (const stage of resumable) {
     if (!writable.has(stage)) {
       throw new Error(`core/lib/state.mjs tracks stage "${stage}" but nothing can ever write it`);
@@ -566,6 +569,19 @@ check('the orchestrator accepts a version and passes on what the clone step reco
   return 'REPO_REF and REPO_SHA supplied from the manifest';
 });
 
+check('the dependency check is run, handed on, and allowed through the optional sandbox', () => {
+  // The conflicts-verifier took a DEPENDENCY_MANIFEST for two releases that nothing ever built.
+  const skill = readFileSync(join(ROOT, 'skills/analyze/SKILL.md'), 'utf8');
+  for (const needed of ['dependencies.mjs --manifest', 'dependencies.mjs --all', '`DEPENDENCY_MANIFEST`']) {
+    if (!skill.includes(needed)) throw new Error(`SKILL.md does not mention ${needed}`);
+  }
+  const host = /https:\/\/([\w.]+)\/v1/.exec(readFileSync(join(ROOT, 'core/lib/advisories.mjs'), 'utf8'))?.[1];
+  if (!host || !readFileSync(join(ROOT, 'scripts/install-guardrails.mjs'), 'utf8').includes(`'${host}'`)) {
+    throw new Error(`the guardrails allowlist omits ${host}, so applying them would switch the advisory check off`);
+  }
+  return `builds the manifest, reaches ${host}`;
+});
+
 check('the orchestrator reads its arguments', () => {
   const file = join(ROOT, 'skills', 'analyze', 'SKILL.md');
   if (!existsSync(file)) throw new Error('skills/analyze/SKILL.md missing');
@@ -657,7 +673,7 @@ check('claude plugin validate passes', () => {
 });
 
 check('core modules import cleanly', async () => {
-  const mods = ['paths', 'state', 'validate', 'clone', 'target', 'version', 'injection', 'render'];
+  const mods = ['paths', 'state', 'validate', 'clone', 'target', 'version', 'lockfile', 'advisories', 'injection', 'render'];
   for (const m of mods) {
     const mod = await import(join(ROOT, 'core', 'lib', `${m}.mjs`));
     if (!mod || typeof mod !== 'object') throw new Error(`core/lib/${m}.mjs did not export anything`);

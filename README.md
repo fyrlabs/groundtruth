@@ -26,7 +26,8 @@ For each repository:
 | **Clone** | Shallow, outside your project, read-only. `CLAUDE.md`, `AGENTS.md` and similar files are quarantined and listed in the report. |
 | **Analyze** | Reads the code to enumerate specific, checkable claims with exact quotes and `file:line`. |
 | **Verify** | Three agents in parallel, each with a **disjoint** evidence surface. |
-| **Spot-check** | Live stats, advisories, deprecation, successor projects. |
+| **Dependencies** | A script compares the locked versions in `Cargo.lock` and `package-lock.json` with published security advisories. |
+| **Spot-check** | Live stats, advisories about the project itself, deprecation, successor projects. |
 | **Reconcile** | Resolves contradictions, assigns tiers, writes `profile.json`. |
 | **Render** | A script turns state into the report. No model writes the report. |
 
@@ -125,6 +126,13 @@ your home folder, which contains the default location: start in a project folder
 
 ## Configuration
 
+**Advisory check.** The names and versions of locked packages from public registries are sent to
+[osv.dev](https://osv.dev), a public advisory database. Nothing else is: not the repository's name, not
+packages from git, other registries or local folders. For a private repository, the list itself may be
+something you want to keep to yourself. `GROUNDTRUTH_ADVISORIES=off` keeps the check on your machine and
+the report says it did not run. Behind a proxy, set `NODE_USE_ENV_PROXY=1` so Node uses `HTTPS_PROXY`
+(Node 22.21 or later).
+
 Models are yours to choose. Three tiers, resolved at the start of every run and passed to each agent on
 dispatch — which is the only mechanism that works, because `model:` in an agent file is static text read
 at spawn time and no script or settings key can change it.
@@ -219,6 +227,9 @@ needs a validator, a clone step, or a provenance graph.
 - **Agent judgement can still be wrong.** The validator proves a verdict cites a real file the agent
   read. It cannot prove the agent read it for the right reason. That is why the provenance record is
   published alongside the report.
+- **The dependency check reads two lockfile formats, at the root only.** `Cargo.lock` and
+  `package-lock.json` (or `npm-shrinkwrap.json`). Others are named in the report as not read. A listing
+  means a locked version is in an advisory's range, not that the project uses the affected part.
 - **Coverage is not exhaustive.** Claim extraction is a model's judgement about what is checkable.
   A repo that documents less gets a shorter list.
 - **`WebFetch` is not sandboxed.** The sandbox network allowlist covers sandboxed commands only.

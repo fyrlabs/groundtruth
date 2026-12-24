@@ -73,6 +73,79 @@ function renderQuarantine(profile) {
   ].join('\n');
 }
 
+const plural = (n, one, many = `${one}s`) => `${groupDigits(n)} ${n === 1 ? one : many}`;
+const MAX_ADVISORY_ROWS = 50;
+
+// Rendered from the script's own record. Kept apart from the claim table: a claim tier says how well a
+// statement by the project held up, and a listing in an advisory database is not a statement by anyone in
+// this repository.
+function renderDependencies(record) {
+  const out = ['#### Locked dependencies', ''];
+  const { lockfiles = [], unchecked = [], packages = [], advisories = {} } = record;
+  const others = unchecked.length
+    ? `Not read: ${unchecked.slice(0, 5).map(codeSpan).join(', ')}${unchecked.length > 5 ? ` and ${unchecked.length - 5} more` : ''}.`
+    : '';
+
+  if (advisories.status === 'no-lockfile') {
+    out.push(`**Not checked.** There is no lockfile at the root that this check reads.${others ? ` ${others}` : ''}`, '');
+    return out.join('\n');
+  }
+
+  const count = (from) => packages.filter((p) => p.from === from).length;
+  const [registry, gitted, local, elsewhere] = ['registry', 'git', 'local', 'other'].map(count);
+  const outside = [gitted && `${groupDigits(gitted)} from git`, local && `${groupDigits(local)} local`, elsewhere && `${groupDigits(elsewhere)} from another registry`].filter(Boolean);
+  out.push(`${lockfiles.map((l) => codeSpan(l.path)).join(' and ')} ${lockfiles.length === 1 ? 'locks' : 'lock'} ${plural(packages.length, 'package version')}.${others ? ` ${others}` : ''}`);
+  for (const l of lockfiles.filter((x) => x.error || x.unreadable)) {
+    out.push(l.error ? `${codeSpan(l.path)} ${esc(l.error)}.` : `${plural(l.unreadable, 'entry', 'entries')} in ${codeSpan(l.path)} could not be read.`);
+  }
+  out.push('');
+
+  if (advisories.status !== 'checked') {
+    out.push(`**Not compared with security advisories**: ${esc(advisories.reason || 'the check has not run')}. This is not a clean result.`, '');
+    return out.join('\n');
+  }
+
+  const found = advisories.found || [];
+  out.push(`${groupDigits(advisories.compared ?? registry)} were compared with ${esc(advisories.source)} on ${esc(advisories.checked_at?.slice(0, 10))}.` +
+    `${outside.length ? ` ${groupDigits(packages.length - registry)} could not be: ${outside.join(', ')}.` : ''}`);
+  if (advisories.later_attempt) {
+    out.push(`A later check on ${esc(advisories.later_attempt.at?.slice(0, 10))} did not finish (${esc(advisories.later_attempt.reason)}), so newer advisories may be missing.`);
+  }
+  out.push('');
+  if (!found.length) {
+    out.push('None of the compared versions is listed in an advisory.', '');
+    return out.join('\n');
+  }
+
+  out.push('| Package | Locked | Listed as | Advisory | Fixed in |', '|---|---|---|---|---|');
+  for (const a of found.slice(0, MAX_ADVISORY_ROWS)) {
+    const label = a.kind === 'malicious' ? '**malicious package**' : a.kind === 'notice' ? `notice: ${mdCell(a.notice)}` : a.rating || 'no rating given';
+    const scope = a.dev ? ' (development only)' : a.direct ? ' (direct)' : '';
+    out.push(`| ${codeSpan(a.name)}${scope} | ${codeSpan(a.version)} | ${label} | ${codeSpan(a.id)} ${esc(a.summary)} | ${a.fixed?.length ? a.fixed.map(codeSpan).join(', ') : '—'} |`);
+  }
+  out.push('');
+  if (found.length > MAX_ADVISORY_ROWS) out.push(`And ${found.length - MAX_ADVISORY_ROWS} more, in \`dependencies.json\`.`, '');
+  out.push('This says a locked version is in the range an advisory names. It does not say the project uses the affected part.');
+  const systems = new Set(lockfiles.map((l) => l.ecosystem));
+  if (systems.has('npm')) out.push('A package installed from npm normally gets newer dependencies than the lockfile in its repository.');
+  if (systems.has('crates.io')) out.push('`Cargo.lock` does not mark packages that are only used in development.');
+  out.push('');
+  return out.join('\n');
+}
+
+// What the live check found about the project itself. A model reported it, so it is labelled as that.
+function renderProjectAdvisories(live) {
+  const link = (a) => (/^https:\/\/[\w.-]+\/[\w./?=&%#~-]*$/.test(a.url || '') ? `[${esc(a.id).replace(/[[\]]/g, '')}](${a.url})` : codeSpan(a.id));
+  return [
+    '#### Advisories about this project',
+    '',
+    `Reported by the live check${live.observed_at ? ` on ${esc(live.observed_at)}` : ''}. Follow the link before relying on one.`,
+    '',
+    ...live.advisories.slice(0, 20).map((a) => `- ${link(a)}${a.severity ? `, ${esc(a.severity)}` : ''}${a.affected ? `, affects ${codeSpan(a.affected)}` : ''}`),
+    '',
+  ].join('\n');
+}
+
 function renderProfile(profile) {
   const { repo, health = {}, license = {} } = profile;
   const out = [];
@@ -165,6 +238,9 @@ function renderProfile(profile) {
     for (const n of cov.uncovered_notes) out.push(`- ${esc(n)}`);
   }
   out.push('');
+
+  if (profile.live?.advisories?.length) out.push(renderProjectAdvisories(profile.live));
+  if (profile.dependencies) out.push(renderDependencies(profile.dependencies));
 
   const quarantine = renderQuarantine(profile);
   if (quarantine) out.push(quarantine);
@@ -351,6 +427,14 @@ export function listProfiles() {
       kind: q.kind,
       ...(Number.isInteger(q.file_count) ? { file_count: q.file_count } : {}),
     }));
+    // Both of these used to stop at the state directory. The profile schema had no field for advisories, so
+    // one the live check found reached the reader only if the reconciler happened to mention it.
+    const dependencies = readJson(join(dir, key, 'dependencies.json'), null);
+    if (dependencies && (!manifest.sha || dependencies.sha === manifest.sha)) profile.dependencies = dependencies;
+    const live = readJson(join(dir, key, 'spotcheck.json'), null);
+    if (Array.isArray(live?.advisories)) {
+      profile.live = { observed_at: live.observed_at || null, advisories: live.advisories.filter((a) => a && typeof a.id === 'string') };
+    }
     out.push(profile);
   }
   // Plain codepoint comparison, not localeCompare: sorting must not depend on the host locale.
@@ -449,6 +533,12 @@ function buildLlmsTxt(profiles) {
     lines.push(`- license: ${p.license?.actual || 'unknown'}`);
     lines.push(`- status: ${p.health?.status || 'unknown'}`);
     lines.push(`- claims: ${cov.claims_total ?? 0} (${cov.verified ?? 0} verified, ${cov.uncovered ?? 0} uncovered)`);
+    const deps = p.dependencies?.advisories;
+    if (deps) {
+      lines.push(`- locked dependencies listed in advisories: ${deps.status === 'checked'
+        ? `${deps.found.length} of ${deps.compared} compared (${esc(deps.source)}, ${esc(deps.checked_at?.slice(0, 10))})`
+        : `not checked (${esc(deps.reason || 'no lockfile this check reads')})`}`);
+    }
     lines.push(`- summary: ${esc(p.prose.what_it_does)}`, '');
   }
   lines.push('## Provenance', '', '- machine-readable: report.provenance.json', '- tiers: code-verified | self-reported | contradicted | unverifiable', '');

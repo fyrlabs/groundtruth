@@ -16,7 +16,7 @@ const STATUSES = ['IDLE', 'STARTED', 'AWAITING_APPROVAL', 'IN_ANALYSIS', 'RECONC
 // is the stage that carries the reconciler's output. It was previously listed as 'reconcile', which
 // nothing ever wrote — so repoProgress never counted a finished repo complete and every resume redid
 // the most expensive stage in the pipeline. Found by running a real resume against live state.
-const STAGES = ['clone', 'drift', 'analysis', 'technical', 'community', 'conflicts', 'spotcheck', 'profile', 'render'];
+const STAGES = ['clone', 'drift', 'dependencies', 'analysis', 'technical', 'community', 'conflicts', 'spotcheck', 'profile', 'render'];
 
 export function activeRunDir() {
   const dir = join(paths.runsDir(), 'active');
