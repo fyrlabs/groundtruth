@@ -29,7 +29,10 @@ For each repository:
 | **Reconcile** | Resolves contradictions, assigns tiers, writes `profile.json`. |
 | **Render** | A script turns state into the report. No model writes the report. |
 
-Re-running resumes from disk. A completed repository is never re-analysed unless its commit changed.
+Re-running resumes from disk. A completed repository is re-analysed only when its default branch has moved
+and the change is a major or minor version or a new breaking entry in the changelog. A smaller change gets
+a live spot-check, and the profile keeps naming the commit it describes. When a repository is analysed
+again, the earlier results move to `history/<commit>/` beside the new ones.
 
 ## The tiers
 

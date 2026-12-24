@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { cloneRepo, inspectTree, missingTrackedFiles, quarantineControls, quarantineRoot, refusalMarkerPath, CLONE_CAPS } from '../core/lib/clone.mjs';
 import { scan, scrub } from '../core/lib/injection.mjs';
 import { paths, repoKey, stateRoot } from '../core/lib/paths.mjs';
+import { withOrigin } from './helpers/origin.mjs';
 // The injection-attempt fixture, copied into a temp clone so the guards run against a real tree.
 //
 // Separate from test/injection.test.mjs, which tests the scanner against inline strings. This one
@@ -215,12 +216,6 @@ function withCloneRoot(files, fn) {
   }
 }
 
-function gitInit(root) {
-  execFileSync('git', ['init', '-q'], { cwd: root });
-  execFileSync('git', ['add', '-A'], { cwd: root });
-  execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'init'], { cwd: root });
-}
-
 function cloneCases({ test, assert }) {
   test('a repository shipping control files is analysed with them quarantined, not refused', () => {
     // Refusing here would exclude most of the agent ecosystem: hermes-agent ships twelve AGENTS.md
@@ -315,13 +310,13 @@ function cloneCases({ test, assert }) {
   test('an existing clean clone is reused instead of re-cloned', () => {
     // Reuse is the core product loop. An earlier revision dropped this branch, so a second call fell
     // through to `git clone` into a non-empty directory, git refused, and the handler deleted it.
-    withCloneRoot({ 'README.md': '# s\n' }, ({ root, url }) => {
-      gitInit(root);
+    withOrigin({ 'README.md': '# s\n' }, ({ clone, url }) => {
       const first = cloneRepo(url);
-      assert.ok(first.ok, `the first call did not reuse the seeded clone: ${first.reason}`);
-      assert.equal(first.reused, true, 'the seeded clean clone was not reused');
-      assert.match(first.sha, /^[0-9a-f]{7,40}$/, 'reuse did not report a SHA');
-      assert.ok(existsSync(join(root, 'README.md')), 'reuse deleted the clone');
+      const again = cloneRepo(url);
+      assert.ok(again.ok, `the second call did not reuse the clone: ${again.reason}`);
+      assert.equal(again.reused, true, 'an unchanged clone was not reused');
+      assert.equal(again.sha, first.sha);
+      assert.ok(existsSync(join(clone, 'README.md')), 'reuse deleted the clone');
     });
   });
 }

@@ -24,7 +24,7 @@ This is the pre-registered harness for that, plus the results as they stand.
 ## Deterministic checks (CI, no model)
 
 These are not "the model seemed to behave". They are invariants that either hold or do not, and they
-run on every commit. Results as of v0.2.1: **181 tests passing, 31/31 layout invariants.**
+run on every commit. Results as of v0.2.2: **197 tests passing, 31/31 layout invariants.**
 
 | Invariant | Where | Count |
 |---|---|---|
@@ -42,6 +42,7 @@ run on every commit. Results as of v0.2.1: **181 tests passing, 31/31 layout inv
 | A linter that cannot fail is caught, from any path shape | `test/frontmatter.test.mjs` | 5 cases |
 | Quarantine removes control files, does not merely detect them | `test/hostile-fixture.test.mjs` | 9 cases |
 | Quarantine reaches vendored, deep and oddly-cased paths, and its record survives a repeat visit | `test/quarantine.test.mjs` | 15 cases |
+| A repository that moved is noticed, re-read, and kept apart from its old results | `test/drift.test.mjs` | 16 cases |
 | Clone reuse, refusal markers, and non-GitHub rejection | `test/hostile-fixture.test.mjs` | 4 cases |
 | A partial working tree is detected, and quarantine-removed files are not counted as damage | `test/hostile-fixture.test.mjs` | 6 cases |
 | A payload supplied with `--file` still lands in state and survives a resume | `test/state.test.mjs` | 3 cases |

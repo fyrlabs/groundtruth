@@ -1,7 +1,7 @@
 // Payload validation. The gate that makes a tiered report auditable instead of merely asserted.
 //
 // The load-bearing rule: a verdict is accepted only if its cited files exist inside the clone root
-// AND appear in that agent's read log for this run. That single invariant defeats three separate
+// AND appear in that agent's read log for this commit. That single invariant defeats three separate
 // failures at once:
 //
 //   - Output-format forgery. A hostile README containing a forged `## ANALYSIS_REPORT` block can be
@@ -122,6 +122,12 @@ function checkCitedFile(errors, where, cited, root) {
 function loadReadLog(key) {
   try {
     const file = join(repoStateDir(key), 'reads.jsonl');
+    // Only reads of the commit now recorded. The log is never truncated, so without this a file read
+    // three commits ago would still vouch for a verdict about today's.
+    let sha = null;
+    try {
+      sha = JSON.parse(readFileSync(join(repoStateDir(key), 'manifest.json'), 'utf8')).sha ?? null;
+    } catch { /* no clone recorded, so entries carry no commit either */ }
     const byAgent = new Map();
     for (const line of readFileSync(file, 'utf8').split('\n').filter(Boolean)) {
       let entry;
@@ -130,7 +136,7 @@ function loadReadLog(key) {
       } catch {
         continue; // a truncated final line from an interrupted append
       }
-      if (!entry?.path) continue;
+      if (!entry?.path || (entry.sha ?? null) !== sha) continue;
       if (!byAgent.has(entry.agent)) byAgent.set(entry.agent, new Set());
       byAgent.get(entry.agent).add(String(entry.path).toLowerCase());
     }
@@ -205,7 +211,7 @@ export function validateProfile(profile, { key, enforceReads = true } = {}) {
         for (const f of real) {
           if (!agentReads?.has(f)) {
             fail(errors, `${vw}: cited file ${JSON.stringify(f)} is not in the read log for ${v.agent} — ` +
-              'the verdict names a file that agent did not read this run');
+              'the verdict names a file that agent did not read at this commit');
           }
         }
       } else if (enforceReads) {

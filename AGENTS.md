@@ -29,6 +29,9 @@ set of repositories, re-checked only where the commit changed. Everything else s
 - **Clones stay outside the project tree.** A repository inside a project is loaded as project
   configuration the moment an agent reads a file in it. `core/lib/paths.mjs` keeps the two roots
   separate; there is a test asserting it.
+- **Results belong to one commit.** Every stage and every logged read carries the commit it was made for,
+  and `clone.mjs` archives them when the commit changes. Never count a stage as done, or a read as
+  evidence, without comparing that commit to the one in `manifest.json`.
 - **Clones are read-only.** Drift uses `git ls-remote`, never `git pull`. A pull runs against an
   untrusted remote with the user's real Git identity.
 - **The renderer is the only writer of the report.** Models emit `profile.json`; `render.mjs` writes

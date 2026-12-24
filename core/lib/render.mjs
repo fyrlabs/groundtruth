@@ -307,7 +307,7 @@ function renderMethodology(profiles) {
     '',
     'Cloned repositories are treated as untrusted input. Files that instruct an AI coding agent are moved',
     'out of the working copy and disclosed per repo, content matching injection patterns is scrubbed',
-    'before an agent sees it, and every verdict must cite a file that agent actually read during that run.',
+    'before an agent sees it, and every verdict must cite a file that agent actually read at that commit.',
     '',
     'What this cannot do: reproduce the benchmarks a project claims about itself, see private data,',
     'or prevent a malicious repository from influencing the *reader* of this report. Stars and commit',

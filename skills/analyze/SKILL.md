@@ -140,7 +140,7 @@ Run ids are `groundtruth-<YYYY-MM-DD>-<NNN>`, assigned by the script — never i
 yourself, and never place example values in state (a stray `https://github.com/org/repo` will be
 parsed as a real repo on the next run).
 
-## Step 2 — Clone (new repos only)
+## Step 2 — Clone (new repos, and known ones that Step 3 sends back)
 
 ```bash
 node ${CLAUDE_PLUGIN_ROOT}/scripts/clone.mjs <url> [<url> ...]
@@ -183,15 +183,20 @@ rejections. Show the three buckets at the approval checkpoint below, not before 
 node ${CLAUDE_PLUGIN_ROOT}/scripts/drift.mjs
 ```
 
-Compares the recorded SHA against the remote (`git ls-remote`, read-only, no local mutation).
+Compares the recorded SHA against the remote's default branch (`git ls-remote`, read-only, no local
+mutation). When it differs, fetches only the version manifests and changelog to grade the change.
 Emits one of:
 
 | Level | Meaning | Action |
 |---|---|---|
 | `NO_DRIFT` | SHA identical | skip entirely |
 | `CONTENT_DRIFT` | SHA differs | online spot-check only |
-| `SEMANTIC_DRIFT` | major version bump or breaking changelog | full pipeline |
+| `SEMANTIC_DRIFT` | major or minor version bump, or a new breaking entry in the changelog | run `clone.mjs <url>` again, then the full pipeline |
 | `UNKNOWN_DRIFT` | could not determine | ask the user; do **not** assume |
+
+`clone.mjs` asks GitHub for the current commit, so running it again on a repo that moved fetches the new
+code and puts the old results aside under `history/`. Do not run it for `CONTENT_DRIFT`: the profile
+still describes the commit it was made from, and it needs that clone to stay valid.
 
 `UNKNOWN_DRIFT` exists because a network blip used to trigger a full re-analysis. Never guess.
 

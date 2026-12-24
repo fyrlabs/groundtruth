@@ -135,12 +135,37 @@ export function startRun({ targets = [], newRepos = [], knownRepos = [], discove
   return { ...emptyState(), run_id: runId, status: 'STARTED', targets, new_repos: newRepos, known_repos: knownRepos };
 }
 
+export function readManifest(key) {
+  return readJson(join(repoStateDir(key), 'manifest.json'), null);
+}
+
+// Results describe one commit. Moving to another one puts them aside under history/<commit>, whole and
+// readable, so that nothing from the old commit can be mistaken for the new one's: not a payload, not a
+// finished stage, and not the read log, whose entries would otherwise let a verdict cite a file that was
+// only ever read before it changed.
+export function archiveRepoState(key) {
+  const dir = repoStateDir(key);
+  if (!existsSync(dir)) return null;
+  const entries = readdirSync(dir).filter((name) => name !== 'history');
+  if (!entries.length) return null;
+  const label = String(readManifest(key)?.sha || 'unknown').slice(0, 12);
+  let target = join(dir, 'history', label);
+  for (let n = 2; existsSync(target); n += 1) target = join(dir, 'history', `${label}-${n}`);
+  mkdirSync(target, { recursive: true });
+  for (const name of entries) renameSync(join(dir, name), join(target, name));
+  updateState((state) => {
+    if (state.queue[key]) state.queue[key] = {};
+    return state;
+  });
+  return target;
+}
+
 export function setRepoStage(key, stage, value, detail = null) {
   const dir = repoStateDir(key);
   mkdirSync(dir, { recursive: true });
   const file = join(dir, 'stages.json');
   const stages = readJson(file, {});
-  stages[stage] = { value, detail, at: new Date().toISOString() };
+  stages[stage] = { value, detail, sha: readManifest(key)?.sha ?? null, at: new Date().toISOString() };
   writeJson(file, stages);
   updateState((state) => {
     state.queue[key] = { ...(state.queue[key] || {}), [stage]: value };
@@ -156,11 +181,15 @@ export function readPayload(key, stage) {
   return readJson(join(repoStateDir(key), `${stage}.json`), null);
 }
 
-// A stage counts as done only when its payload exists. Status alone is how the pipeline used to
-// claim success over a lost result.
+// A stage counts as done only when its payload exists and was written for the commit now recorded.
+// Status alone is how the pipeline used to claim success over a lost result, and status without a
+// commit is how it kept calling a stage done after the code underneath it had changed. A stage written
+// before commits were stamped carries none, so it does not match and is redone once.
 export function repoProgress(key) {
   const stages = readRepoStage(key);
-  const done = STAGES.filter((s) => stages[s]?.value === 'done' && (s === 'clone' || s === 'drift' || readPayload(key, s) !== null));
+  const sha = readManifest(key)?.sha ?? null;
+  const current = (s) => (stages[s]?.sha ?? null) === sha;
+  const done = STAGES.filter((s) => stages[s]?.value === 'done' && current(s) && (s === 'clone' || s === 'drift' || readPayload(key, s) !== null));
   return { stages, complete: STAGES.filter((s) => done.includes(s)) };
 }
 

@@ -55,9 +55,11 @@ Four layers, in order of how much they actually buy.
   `scripts/write-payload.mjs`, which validates before accepting. This removes the *direct*
   self-escalation path — an agent cannot rewrite `skills/`, `agents/`, or `settings.json` with a tool
   call. It does not remove it entirely; see "What is not defended".
-- **Git operations are read-only.** `clone.mjs` clones shallow; `drift.mjs` uses `git ls-remote`,
-  which needs no credentials. No `git pull` ever runs against an untrusted checkout with the user's
-  real Git identity.
+- **Git operations are read-only.** `clone.mjs` clones shallow. `drift.mjs` uses `git ls-remote`, and
+  when the commit has changed it reads the version manifests and changelog through a temporary clone with
+  no checkout. The address comes from the clone step and must name the repository it is filed under, so
+  text a model wrote is never handed to git. No `git pull` ever runs against an untrusted checkout with
+  the user's real Git identity.
 
 ### 2. Validation (makes a forged verdict impossible)
 

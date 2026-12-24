@@ -35,6 +35,7 @@ const REQUIRED = [
   'core/lib/state.mjs',
   'core/lib/validate.mjs',
   'core/lib/clone.mjs',
+  'core/lib/version.mjs',
   'core/lib/injection.mjs',
   'core/lib/render.mjs',
   'core/schema/profile.schema.json',

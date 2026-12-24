@@ -89,6 +89,14 @@ export function logEvent(kind, data) {
   }
 }
 
+function recordedSha(dir) {
+  try {
+    return JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')).sha ?? null;
+  } catch {
+    return null;
+  }
+}
+
 // The read log is what makes a citation mean "this agent looked at it" rather than "this agent named
 // it" — the validator rejects any cited file that is not recorded here for that agent. Written here
 // because the hook sees every read regardless of which tool performed it.
@@ -126,6 +134,9 @@ export function recordRead(payload) {
       agent: payload.agent_type || payload.agent_id || 'unknown',
       path: canonicalPath,
       tool: payload.tool_name || '',
+      // Which commit was read. A log entry outlives the run, and the same path at another commit is
+      // different evidence.
+      sha: recordedSha(dir),
       at: new Date().toISOString(),
     })}\n`);
   } catch {

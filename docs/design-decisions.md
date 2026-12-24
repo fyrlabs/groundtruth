@@ -404,3 +404,29 @@ liability for zero tested benefit while only one harness works.
 
 **Tradeoff.** We are not on the ecosystem's preferred train, and if APM consolidates the space we will
 be a slower follower. Mitigated by decision 13 and the additive cost above.
+
+---
+
+## 15. Results belong to one commit
+
+**Decision.** Every stage and every logged read records the commit it was made for. A stage counts as done,
+and a read counts as evidence, only for the commit in `manifest.json`. `clone.mjs` asks the remote for its
+current commit before reusing a clone, and when the commit changes it moves the whole of the earlier state
+to `history/<commit>/`. `drift.mjs` compares against the remote's `HEAD`, and reads the new version and
+changelog itself.
+
+**Reasoning.** The product is a record that is re-checked where the commit changed, and through 0.2.1 it was
+not. A clone was reused without asking, so re-analysis read the old code. Drift compared against `main` or
+`master` whatever the default branch was. The version bump and changelog rules read two values that nothing
+in the codebase ever wrote, so a jump from 1.x to 2.x was graded as a small change. Finished stages and the
+read log carried no commit, so old results answered for new code. No test covered any of it.
+
+**Alternatives considered.** Deleting old state: rejected, it is the user's research and may be the only copy.
+Keeping several commits side by side as live state: deferred, since it changes every stored path, and the
+archive keeps the option open. Cloning every known repository to grade drift: rejected, reading a few files
+through a clone with no checkout answers the same question for a fraction of the transfer.
+
+**Tradeoff.** State written before 0.2.2 carries no commit, so each known repository is analysed once more
+after upgrading. A profile leaves the report as soon as its repository is cloned again and returns when the
+new analysis finishes, because its quotations can no longer be checked against the code on disk. A project
+that declares no version, or whose version nobody bumps, only ever reaches a live spot-check on drift.

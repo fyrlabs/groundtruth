@@ -643,7 +643,7 @@ check('claude plugin validate passes', () => {
 });
 
 check('core modules import cleanly', async () => {
-  const mods = ['paths', 'state', 'validate', 'clone', 'injection', 'render'];
+  const mods = ['paths', 'state', 'validate', 'clone', 'version', 'injection', 'render'];
   for (const m of mods) {
     const mod = await import(join(ROOT, 'core', 'lib', `${m}.mjs`));
     if (!mod || typeof mod !== 'object') throw new Error(`core/lib/${m}.mjs did not export anything`);

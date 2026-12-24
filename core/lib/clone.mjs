@@ -11,7 +11,8 @@
 //     quarantine is the second line behind it.
 
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { cloneRootProblem, paths, repoDir, repoKey, stateRoot } from './paths.mjs';
 
@@ -49,7 +50,16 @@ const isControlDir = (name) => CONTROL_DIR_NAMES.has(name.toLowerCase());
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'vendor', 'target', 'dist', 'build', '__pycache__', '.venv', 'venv']);
 
 function git(args, cwd) {
-  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 600000 });
+  return execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: 600000,
+    // The default is 1 MiB, which a repository with enough branches and tags overruns in ls-remote.
+    maxBuffer: 64 * 1024 * 1024,
+    // A private or misspelled repository makes git ask for a username on the terminal and wait there.
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+  });
 }
 
 // collect() separates the two outcomes that were previously conflated in one `findings` array:
@@ -270,25 +280,32 @@ export function cloneRepo(url, { force = false } = {}) {
     rmSync(markerPath, { force: true });
   }
 
-  // Reuse an existing clean clone. Without this, every second call fell through to `git clone` into a
-  // non-empty directory, git refused, and the catch below deleted the clone — so re-visiting a repo
-  // destroyed it. Revisit is the core product loop (a drift-gated registry), so this regressed on
-  // every re-run.
+  // Reuse an existing clean clone, but only while it is still the newest commit. Reuse without asking
+  // the remote handed back the old commit for ever, so re-analysing a repository because it had changed
+  // read the code from before the change. Offline, the old clone is still better than none, and the
+  // caller is told that nobody checked.
   if (!force && existsSync(join(root, '.git'))) {
     const { findings } = inspectTree(root);
     if (!findings.length) {
       try {
         const sha = git(['rev-parse', 'HEAD'], root).trim();
         // A resolvable HEAD is not evidence of an intact working tree.
+        let remote = null;
+        try {
+          remote = remoteHead(url).sha;
+        } catch { /* unreachable: reported as unchecked below */ }
         const quarantined = recordedQuarantine(key, sha);
         const missing = missingTrackedFiles(root, quarantined.map((q) => q.path));
-        if (missing > 0) {
+        if (remote && remote !== sha) {
+          process.stderr.write(`re-clone     ${key} ${sha.slice(0, 12)} -> ${remote.slice(0, 12)} the repository has moved\n`);
+          rmSync(root, { recursive: true, force: true });
+        } else if (missing > 0) {
           process.stderr.write(`re-clone     ${key} sha=${sha.slice(0, 12)} ${missing} tracked file(s) missing from the working tree\n`);
           rmSync(root, { recursive: true, force: true });
         } else {
           // The record travels with the reuse. Returning an empty list here made the caller overwrite the
           // manifest with "nothing quarantined", so the second visit to a repo lost the disclosure.
-          return { key, ok: true, root, sha, reused: true, files: undefined, bytes: undefined, quarantined };
+          return { key, ok: true, root, sha, reused: true, unchecked: !remote, files: undefined, bytes: undefined, quarantined };
         }
       } catch {
         rmSync(root, { recursive: true, force: true });
@@ -348,15 +365,35 @@ export function cloneRepo(url, { force = false } = {}) {
 // Read-only remote probe. Uses ls-remote rather than `git pull`: pulling mutates the working tree
 // under the analyzer's feet and runs on an untrusted repo with the user's real Git identity, which
 // is the highest-privilege operation in the pipeline for no analytical benefit.
-export function remoteSha(url) {
-  const out = git(['ls-remote', '--heads', '--tags', url], paths.sourcesDir());
-  const lines = out.trim().split('\n').filter(Boolean);
-  const refs = {};
-  for (const line of lines) {
-    const [sha, ref] = line.split(/\s+/);
-    if (sha && ref) refs[ref] = sha;
+//
+// Asks for HEAD by name. The earlier probe listed branches and tags, compared against `main`, then
+// `master`, then whichever ref sorted first, so a repository whose default branch is `develop` was
+// judged by a branch nobody had analysed.
+export function remoteHead(url) {
+  const out = git(['ls-remote', '--symref', '--', url, 'HEAD'], tmpdir());
+  const sha = /^([0-9a-f]{40,64})\tHEAD$/m.exec(out)?.[1] || null;
+  const branch = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(out)?.[1] || null;
+  if (!sha) throw new Error('remote exposes no HEAD (empty repository)');
+  return { sha, branch };
+}
+
+// A few small files as they are at the remote's current commit, without a checkout: `--filter=blob:none`
+// fetches the tree and then only the blobs asked for. Lets the drift check compare versions and
+// changelogs without cloning a repository that may turn out not to need it.
+export function remoteFiles(url, names) {
+  const dir = mkdtempSync(join(tmpdir(), 'groundtruth-drift-'));
+  try {
+    git(['clone', '--quiet', '--depth', '1', '--no-tags', '--single-branch', '--no-checkout', '--filter=blob:none', '--', url, dir], tmpdir());
+    const files = {};
+    for (const name of names) {
+      try {
+        files[name] = git(['show', `HEAD:${name}`], dir);
+      } catch { /* not in this repository */ }
+    }
+    return files;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
-  return refs;
 }
 
 export function logInjection(root, key, detections) {

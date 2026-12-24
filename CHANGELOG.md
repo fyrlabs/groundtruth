@@ -5,6 +5,27 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] — 2026-12-24
+
+The registry is meant to re-check a repository when its code changes. It did not. This release makes repeat visits work, and adds the tests that would have caught it.
+
+### Fixed
+
+- **Cloning a repository that has moved fetches the new code.** The existing clone was reused without asking GitHub, so analysing a repository again because it had changed read the commit from before the change. If GitHub cannot be reached the clone is still used, and the output says that nobody checked.
+- **Drift is measured against the default branch.** It was measured against `main`, then `master`, then whichever branch or tag sorted first, so a repository that develops on another branch was reported as changed on every run.
+- **A major or minor release triggers a full re-analysis.** The rule read a version that nothing ever recorded, so a jump from 1.0.0 to 2.0.0 was graded as a small change and got a spot-check only. The same was true of breaking changelog entries.
+- **Old results no longer answer for new code.** Finished stages and the log of files each agent read carried no commit. They do now, and neither counts for a different one.
+
+### Changed
+
+- **When a repository's commit changes, its earlier results are moved to `history/<commit>/`** in the state directory. Nothing is deleted.
+- **Each known repository is analysed once more after upgrading**, because results written by earlier versions do not say which commit they describe.
+- **`state.mjs progress` prints the completed stages** as well as the raw records, and `state.mjs show` reports only stages that are complete for the current commit.
+
+### Security
+
+- **The drift check takes a repository's address from the clone step.** It used the one in the profile, which is written by a model that has just read the repository, and passed it to git as given.
+
 ## [0.2.1] — 2026-12-24
 
 The documentation said a repository shipping `CLAUDE.md` or `AGENTS.md` is refused. Since 0.2.0 those files are quarantined and the repository is analysed. This release corrects every place that said otherwise, and closes the holes that would have made the corrected text untrue as well.

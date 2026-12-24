@@ -49,7 +49,9 @@ switch (cmd) {
     if (queues.length) {
       process.stdout.write('\nrepos:\n');
       for (const [key, stages] of queues) {
-        const done = Object.entries(stages).filter(([, v]) => v === 'done').map(([k]) => k);
+        // From the payloads on disk, not from the queue: the queue remembers a stage as done after the
+        // commit it was done for has been replaced.
+        const done = repoProgress(key).complete;
         const failed = Object.entries(stages).filter(([, v]) => v === 'failed').map(([k]) => k);
         process.stdout.write(`  ${key}: ${done.length ? `done[${done.join(',')}]` : 'pending'}${failed.length ? ` FAILED[${failed.join(',')}]` : ''}\n`);
       }
@@ -125,8 +127,7 @@ switch (cmd) {
 
   case 'progress': {
     const key = rest[0];
-    const { stages } = repoProgress(key);
-    process.stdout.write(`${JSON.stringify(stages, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify(repoProgress(key), null, 2)}\n`);
     break;
   }
 
