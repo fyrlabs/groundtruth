@@ -1,6 +1,6 @@
 {
   "name": "@fyrlabs/groundtruth",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Code-grounded research profiles for GitHub repos. Clones each repo and adjudicates its claims against the implementation.",
   "keywords": [
     "claude-code",

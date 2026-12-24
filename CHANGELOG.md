@@ -5,6 +5,34 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] — 2026-12-24
+
+The first version that should be able to finish a run as an installed plugin. In 0.4.0 and before, four separate faults each stopped it. They were found by playing the agents through a wrapper that calls the real scripts and hooks. A run of the plugin itself has still not been done.
+
+### Fixed
+
+- **Agents can save their results.** Eight of nine were told to run a script and had no shell to run it in. A hook now takes an agent's final message, checks it, and files it. A result that fails the check goes back to the agent with the reasons.
+- **Hooks and scripts use the same folder.** The record of which files an agent read was written where the validator never looked.
+- **Agent names match.** Claude Code calls a plugin's agent `groundtruth:technical-verifier`. The validator expected the short name, and no prompt said which names to use.
+- **The command guard no longer refuses the pipeline's own commands** for a word in an address, such as `install` or `.git`.
+- **Text aimed at an AI agent is now replaced before the agent sees it.** The hook waited for plain text and Claude Code sends structured results, so in a real session it had never done anything. It now also covers Grep, Glob and fetched pages. It leaves your own files alone.
+- **Live findings are kept.** The live check has no access to files, and every verdict had to cite one. It can cite the pages it opened instead, and the report links them. A page never makes a claim `code-verified`.
+- **Audit reports, security policies and similar documents have an owner.** Every verifier used to skip them as somebody else's.
+- **Every verifier is told the four tiers.** Three were not, and one made up its own.
+- **Discovery mode can save its results**, and results from the drift agent are no longer refused for having the shape its prompt asks for.
+- **Claims no verifier judged are counted.** The validator refused them, so the report always said 0.
+- **`validate-payload.mjs` checks verifier results.** It passed anything.
+- **A run that was started and not approved says so when resumed**, instead of "Complete".
+- **The provenance record names the model each agent was asked to run on.** The models were recorded before the run began, and starting it erased them.
+- **The report's own words.** The summary printed "undefined" and left out the claims that rest on the project's word. A repository with injected text was said to be quarantined and barred from `code-verified`, which is not what the code does. A shared source could be printed in lower case, or as a path on your own machine if your home folder's name has capitals.
+
+### Changed
+
+- **No agent holds a shell.** One did, only to save.
+- **A speed or throughput figure that only a run could settle is `unverifiable`.** The documents disagreed on this.
+- **With hooks switched off, a run stops and says why.** Results are saved by a hook.
+- **`write-profile.mjs` is gone.** `write-payload.mjs profile <owner.repo>` does the same.
+
 ## [0.4.0] — 2026-12-24
 
 The report now says which locked dependencies are listed in a published security advisory.
