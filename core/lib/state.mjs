@@ -5,8 +5,10 @@
 //   2. Resuming must find the actual agent payloads, not just a "done" marker. A ✅ whose
 //      payload is gone is a silent lie, and it is the failure mode this file exists to prevent.
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { RUN_STAGES, STAGE_AGENTS } from './agents.mjs';
 import { paths, repoStateDir, stateRoot } from './paths.mjs';
 
 export const SCHEMA_VERSION = 2;
@@ -38,6 +40,38 @@ export function writeJson(file, value) {
   const tmp = `${file}.tmp-${process.pid}`;
   writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
   renameSync(tmp, file);
+}
+
+// Three verifiers finish at about the same time, and each one's result is recorded by a process of its own that
+// reads a file, changes it and writes it back. Without this the last writer wins and a finished stage vanishes.
+// A directory, because creating one is atomic everywhere.
+let held = 0;
+export function withLock(fn) {
+  if (held) return fn();
+  mkdirSync(stateRoot(), { recursive: true });
+  const lock = join(stateRoot(), '.lock');
+  const deadline = Date.now() + 20000;
+  for (;;) {
+    try {
+      mkdirSync(lock);
+      break;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      // Whoever held it is gone: nothing done under this lock takes seconds.
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > 10000) rmSync(lock, { recursive: true, force: true });
+      } catch { /* released in between */ }
+      if (Date.now() > deadline) throw new Error(`could not lock ${lock}`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
+  held += 1;
+  try {
+    return fn();
+  } finally {
+    held -= 1;
+    rmSync(lock, { recursive: true, force: true });
+  }
 }
 
 export function emptyState() {
@@ -75,9 +109,10 @@ export function saveState(state) {
 }
 
 export function updateState(fn) {
-  const state = loadState();
-  const next = fn(state) || state;
-  return saveState(next);
+  return withLock(() => {
+    const state = loadState();
+    return saveState(fn(state) || state);
+  });
 }
 
 // Runs are numbered from what exists on disk — archived runs plus the active one. An LLM
@@ -160,16 +195,30 @@ export function archiveRepoState(key) {
   return target;
 }
 
+// The model this run asked for when it dispatched the stage's agent. Kept with the result, because the next run
+// may ask for another one. It is what was asked for: the host can substitute a model and does not say so here.
+function modelFor(stage) {
+  const agent = STAGE_AGENTS[stage];
+  const models = loadState().models;
+  if (!agent || !models) return null;
+  const { tiers } = readJson(join(dirname(dirname(dirname(fileURLToPath(import.meta.url)))), 'config', 'models.json'), { tiers: {} });
+  const tier = Object.keys(tiers).find((t) => tiers[t].used_by.includes(agent));
+  return models[tier] || null;
+}
+
 export function setRepoStage(key, stage, value, detail = null) {
-  const dir = repoStateDir(key);
-  mkdirSync(dir, { recursive: true });
-  const file = join(dir, 'stages.json');
-  const stages = readJson(file, {});
-  stages[stage] = { value, detail, sha: readManifest(key)?.sha ?? null, at: new Date().toISOString() };
-  writeJson(file, stages);
-  updateState((state) => {
-    state.queue[key] = { ...(state.queue[key] || {}), [stage]: value };
-    return state;
+  withLock(() => {
+    const dir = repoStateDir(key);
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, 'stages.json');
+    const stages = readJson(file, {});
+    const model = value === 'done' ? modelFor(stage) : null;
+    stages[stage] = { value, detail, sha: readManifest(key)?.sha ?? null, at: new Date().toISOString(), ...(model ? { model } : {}) };
+    writeJson(file, stages);
+    updateState((state) => {
+      state.queue[key] = { ...(state.queue[key] || {}), [stage]: value };
+      return state;
+    });
   });
 }
 
@@ -177,8 +226,28 @@ export function readRepoStage(key) {
   return readJson(join(repoStateDir(key), 'stages.json'), {});
 }
 
+// Discovery and triage are about a run, so they have no repository folder.
+function payloadFile(key, stage) {
+  return RUN_STAGES.includes(stage) ? join(stateRoot(), `${stage}.json`) : join(repoStateDir(key), `${stage}.json`);
+}
+
 export function readPayload(key, stage) {
-  return readJson(join(repoStateDir(key), `${stage}.json`), null);
+  return readJson(payloadFile(key, stage), null);
+}
+
+// Store a validated result. Returns the file it went to.
+export function writeResult(key, stage, value) {
+  const file = payloadFile(key, stage);
+  writeJson(file, value);
+  if (stage === 'discovery') {
+    updateState((state) => {
+      state.discovery = { ran: true, at: new Date().toISOString() };
+      return state;
+    });
+  } else if (!RUN_STAGES.includes(stage)) {
+    setRepoStage(key, stage, 'done');
+  }
+  return file;
 }
 
 // A stage counts as done only when its payload exists and was written for the commit now recorded.
@@ -193,14 +262,6 @@ export function repoProgress(key) {
   return { stages, complete: STAGES.filter((s) => done.includes(s)) };
 }
 
-export function writePayload(key, stage, value) {
-  const dir = repoStateDir(key);
-  mkdirSync(dir, { recursive: true });
-  writeJson(join(dir, `${stage}.json`), value);
-  setRepoStage(key, stage, 'done');
-  return value;
-}
-
 export function logError(key, stage, message) {
   updateState((state) => {
     state.errors.push({ repo: key, stage, message: String(message), at: new Date().toISOString() });
@@ -210,6 +271,9 @@ export function logError(key, stage, message) {
 
 export function nextStepFor(state) {
   if (state.status === 'IDLE') return 'Start a run: /groundtruth:analyze <url> or /groundtruth:analyze with no arguments for discovery.';
+  // A run waits here from `start` until `approve`. Without this line it fell through to "Complete", so a
+  // session that resumed one skipped the whole analysis.
+  if (state.status === 'STARTED') return 'Clone and drift-check the targets if that is not done, show the approval checkpoint, then: state.mjs approve';
   if (state.status === 'AWAITING_APPROVAL') return 'Ask the user to approve the analysis queue, then: state.mjs approve';
   if (state.status === 'IN_ANALYSIS') return 'Dispatch the analysis stages for each queued repo (see skills/analyze/SKILL.md Step 5).';
   if (state.status === 'RECONCILING') return 'Dispatch the meta-reconciler per repo, then render.mjs <owner.repo>.';

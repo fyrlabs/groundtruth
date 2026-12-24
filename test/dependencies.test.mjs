@@ -370,7 +370,7 @@ export default ({ test, assert }) => {
   test('an advisory about the project itself reaches the report', () => {
     withOrigin({ 'README.md': 'x\n' }, (o) => {
       o.run('clone.mjs', o.url);
-      const sent = o.run('write-payload.mjs', 'spotcheck', o.key, { observed_at: '2026-12-24', advisories: [
+      const sent = o.run('write-payload.mjs', 'spotcheck', o.key, { observed_at: '2026-12-24', verdicts: [], advisories: [
         { id: 'GHSA-aaaa', severity: 'high', affected: '< 2.0.0', url: 'https://github.com/acme/sample/security/advisories/GHSA-aaaa' },
         { id: 'BAD', url: 'javascript:alert(1)' }, { id: 'WORSE', url: 'https://x.example/a) [click](https://evil.example' },
       ] });

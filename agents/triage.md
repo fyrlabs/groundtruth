@@ -14,6 +14,7 @@ expensive, so a candidate that is not ready should wait rather than be analysed 
 
 ## Inputs (in the task prompt)
 
+- `TICKET`: goes back unchanged in the `ticket` field of your result
 - `CANDIDATES`: the discovery payload
 - `REGISTRY_SUMMARY`: what each already-profiled tool does, and what it does not cover
 - `CURRENT_DATE`
@@ -50,9 +51,13 @@ candidates are marketing surfaces more often than not.
 
 ## Output
 
-```bash
-node ${CLAUDE_PLUGIN_ROOT}/scripts/write-payload.mjs triage latest <<'JSON'
+Your final message is the result: one JSON object and nothing else. You have no way to write a file, and need
+none. The message is checked and saved for you. If it comes back with reasons, correct those and send the whole
+object again. If you cannot finish, send `{"ticket": "…", "failed": "why"}`.
+
+```json
 {
+  "ticket": "<TICKET>",
   "processed": 9,
   "triaged_at": "2026-10-01",
   "enter_pipeline": [
@@ -70,7 +75,9 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/write-payload.mjs triage latest <<'JSON'
     { "url": "https://github.com/third/thing", "reason": "fork of acme/tool with 2 commits of divergence" }
   ]
 }
-JSON```
+```
+
+`url` is copied from the candidate, and only candidates may appear.
 
 Every entry needs a reason a human can disagree with. "Not mature" is a reason; "didn't feel right"
 is not.

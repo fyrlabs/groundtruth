@@ -14,6 +14,7 @@ is later still.
 
 ## Inputs (in the task prompt)
 
+- `TICKET`: goes back unchanged in the `ticket` field of your result
 - `DOMAIN`: the research area, inferred from the registry when the user named none
 - `KNOWN_URLS`: repositories already in the registry
 - `WATCH_URLS`: repositories already on the watch list
@@ -47,9 +48,13 @@ substantially.
 
 ## Output
 
-```bash
-node ${CLAUDE_PLUGIN_ROOT}/scripts/write-payload.mjs discovery latest <<'JSON'
+Your final message is the result: one JSON object and nothing else. You have no way to write a file, and need
+none. The message is checked and saved for you. If it comes back with reasons, correct those and send the whole
+object again. If you cannot finish, send `{"ticket": "…", "failed": "why"}`.
+
+```json
 {
+  "ticket": "<TICKET>",
   "domain": "AI coding agents",
   "searched_at": "2026-10-01",
   "candidates": [
@@ -66,14 +71,14 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/write-payload.mjs discovery latest <<'JSON'
   "searches_run": 9,
   "notes": "Little recent discussion of MCP client alternatives; that is a gap worth a watch-list entry."
 }
-JSON
 ```
 
 Cap at 15 candidates — the value is in ranking them, not in volume. `confidence` is your confidence
 that the repository exists and is relevant, not that it is good; quality is triage's call.
 
 If web access is unavailable, return an empty candidate list and say so. Never invent a repository:
-a fabricated URL here becomes a clone attempt and a confusing error much later.
+a fabricated URL here becomes a clone attempt and a confusing error much later. Every `url` is the address
+of a GitHub repository, and every candidate has a `description` and a `why_relevant`.
 
 ## Rules
 

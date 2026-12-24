@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 // module can be imported directly and the contract asserted against the real implementation rather
 // than against a copy of it.
 const pathsModule = await import('../core/lib/paths.mjs');
+const agentsModule = await import('../core/lib/agents.mjs');
 const stateRootModule = () => {
   try {
     return pathsModule.stateRoot();
@@ -297,61 +298,97 @@ check('every script invocation in the orchestrator resolves to a real subcommand
   return `${implemented.size} subcommands, all referenced ones exist`;
 });
 
-check('the write gate validates every stage it accepts', () => {
-  const source = readFileSync(join(ROOT, 'scripts/write-payload.mjs'), 'utf8');
-  // A stage that falls through to "ok" is a stage whose payload shape is never checked, which is how
-  // seven of eight stages ended up unvalidated while the file was described as the validating gate.
-  if (/\? \{ ok: true, errors: \[\] \}/.test(source)) {
-    throw new Error('write-payload.mjs accepts a stage with no validation — its shape would be unchecked');
-  }
-  // Verifier stages share one shape: a list of verdicts with cited files. Structural validation is
-  // therefore a family check, and every stage must appear in the family.
-  const stages = ['technical', 'community', 'conflicts', 'spotcheck'];
-  const family = /VALIDATED_STAGES/;
-  if (!family.test(source)) {
-    throw new Error('write-payload.mjs declares no validated-stage list, so a new stage would silently be unchecked');
-  }
-  for (const stage of stages) {
-    if (!source.includes(`'${stage}'`)) throw new Error(`write-payload.mjs does not mention stage "${stage}"`);
-  }
-  return `${stages.length + 2} stages validated (analysis, profile, + ${stages.length} verifier stages)`;
+const agentFiles = () => walk(join(ROOT, 'agents')).filter((f) => f.endsWith('.md'));
+const grantedTools = (text) => (/^tools:\s*(.+)$/m.exec(text)?.[1] ?? '').split(',').map((t) => t.trim()).filter(Boolean);
+
+check('no agent holds a shell', () => {
+  // Eight prompts told their agent to save with a script while granting it no shell, and the ninth held a shell for
+  // no other reason than saving. A hook saves now, so an agent that needs one is a design change, not an edit.
+  const bad = agentFiles().filter((f) => grantedTools(readFileSync(f, 'utf8')).some((t) => /^(?:Bash|PowerShell|Monitor)\b/.test(t)));
+  if (bad.length) throw new Error(`grants a shell: ${bad.map((f) => f.replace(`${ROOT}/`, '')).join(', ')}`);
+  return 'ok';
 });
 
-check('the resumable stage list and the write gate agree on stage names', () => {
-  // The stage list drove repoProgress, the write gate drove what actually lands in state, and the two
-  // disagreed on the reconciler: the list said 'reconcile', every write path said 'profile', and
-  // nothing ever wrote 'reconcile'. Every resume therefore redid the most expensive stage in the
-  // pipeline while reporting the repository as incomplete. Assert the two name sets agree so the
-  // disagreement cannot be reintroduced silently.
-  const state = readFileSync(join(ROOT, 'core', 'lib', 'state.mjs'), 'utf8');
-  const gate = readFileSync(join(ROOT, 'scripts', 'write-payload.mjs'), 'utf8');
-
-  const listMatch = state.match(/const STAGES = \[([^\]]+)\]/);
-  if (!listMatch) throw new Error('core/lib/state.mjs has no STAGES array');
-  const resumable = [...listMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
-
-  const validatedMatch = gate.match(/VALIDATED_STAGES = new Set\(\[([^\]]+)\]\)/);
-  if (!validatedMatch) throw new Error('scripts/write-payload.mjs has no VALIDATED_STAGES set');
-  const validated = [...validatedMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
-
-  // Every payload-bearing stage the gate can write must be resumable, or its work is redone every run.
-  for (const stage of validated) {
-    if (!resumable.includes(stage)) {
-      throw new Error(`write-payload.mjs accepts stage "${stage}" but core/lib/state.mjs does not track it — ` +
-        'a resume would redo that stage forever');
+check('every agent can file its result, and the example it copies is accepted in shape', () => {
+  const problems = [];
+  for (const file of agentFiles()) {
+    const name = file.split('/').pop().replace('.md', '');
+    const text = readFileSync(file, 'utf8');
+    if (!Object.hasOwn(agentsModule.AGENT_STAGES, name)) problems.push(`${name}: core/lib/agents.mjs gives it no stage, so its result has nowhere to go`);
+    if (!/^- `TICKET`:/m.test(text)) problems.push(`${name}: takes no TICKET`);
+    if (/scripts\/[a-z-]+\.mjs/.test(text)) problems.push(`${name}: is told to run a script, and has no shell`);
+    const examples = [...text.matchAll(/^```json\n([\s\S]*?)\n```$/gm)].map((m) => m[1]);
+    if (!examples.length) problems.push(`${name}: shows no example result`);
+    for (const example of examples) {
+      try {
+        if (JSON.parse(example).ticket !== '<TICKET>') problems.push(`${name}: its example carries no ticket`);
+      } catch (error) {
+        problems.push(`${name}: its example is not JSON (${error.message})`);
+      }
     }
   }
-  // Nothing resumable may be a name the gate can never write, or it is complete by definition.
-  // `dependencies` has its own script and stays out of the gate: an agent can call write-payload.mjs, and
-  // this is the stage that says "no advisories found".
-  if (validated.includes('dependencies')) throw new Error('write-payload.mjs accepts "dependencies", so an injected agent could report a clean dependency check');
-  const writable = new Set([...validated, 'clone', 'dependencies', 'render']);
-  for (const stage of resumable) {
-    if (!writable.has(stage)) {
-      throw new Error(`core/lib/state.mjs tracks stage "${stage}" but nothing can ever write it`);
-    }
+  const files = new Set(agentFiles().map((f) => f.split('/').pop().replace('.md', '')));
+  for (const name of Object.keys(agentsModule.AGENT_STAGES)) if (!files.has(name)) problems.push(`core/lib/agents.mjs lists ${name}, and there is no such agent`);
+  if (problems.length) throw new Error(problems.join('\n      '));
+  return `${files.size} agents`;
+});
+
+check('agents that give verdicts are told the four tiers', () => {
+  // Three of the four verifiers were never shown the words, and one made up its own.
+  const missing = [];
+  for (const name of ['technical-verifier', 'community-verifier', 'conflicts-verifier', 'spot-checker']) {
+    const text = readFileSync(join(ROOT, 'agents', `${name}.md`), 'utf8');
+    for (const tier of ['code-verified', 'self-reported', 'contradicted', 'unverifiable']) if (!text.includes(`| \`${tier}\` |`)) missing.push(`${name}: ${tier}`);
   }
-  return `${resumable.length} resumable stages, all writable (${validated.length} validated)`;
+  if (missing.length) throw new Error(missing.join(', '));
+  return '4 agents';
+});
+
+check('the hooks that save results and record evidence are registered for what the host sends', () => {
+  // The host names a plugin's agent `groundtruth:analyzer`, and delivers a report either as the agent's last
+  // message or through SubagentHandback. Each of those once had nothing listening.
+  const { hooks } = JSON.parse(readFileSync(join(ROOT, 'hooks/hooks.json'), 'utf8'));
+  const runs = (event, subject, script) => (hooks[event] || []).some((h) => {
+    const m = h.matcher ?? '';
+    const hit = /^[\w|-]*$/.test(m) ? !m || m.split('|').includes(subject) : new RegExp(m).test(subject);
+    return hit && h.hooks.some((x) => x.command.includes(`/scripts/${script}`));
+  });
+  const needed = [['SubagentStop', 'groundtruth:analyzer', 'save-result.mjs'], ['PreToolUse', 'SubagentHandback', 'save-result.mjs'],
+    ...['Read', 'Grep', 'Glob', 'WebFetch'].map((t) => ['PostToolUse', t, 'scrub-read.mjs'])];
+  const missing = needed.filter((n) => !runs(...n));
+  if (missing.length) throw new Error(missing.map(([e, s, f]) => `${f} does not run on ${e} for ${s}`).join('; '));
+  if (runs('SubagentStop', 'Explore', 'save-result.mjs')) throw new Error('save-result.mjs also runs for agents that are not ours');
+  return `${needed.length} registrations`;
+});
+
+check('the orchestrator takes out a ticket for every stage and saves nothing itself', () => {
+  const skill = readFileSync(join(ROOT, 'skills/analyze/SKILL.md'), 'utf8');
+  if (!/state\.mjs ticket /.test(skill) || !/`TICKET`/.test(skill)) throw new Error('SKILL.md never takes out a ticket, so no agent can file a result');
+  if (!/state\.mjs progress /.test(skill)) throw new Error('SKILL.md never looks at what was saved');
+  // drift is computed by a script; its agent is kept for hosts that cannot run one.
+  const unnamed = Object.keys(agentsModule.STAGE_AGENTS).filter((stage) => stage !== 'drift' && !new RegExp(`ticket latest ${stage}\\b|\`${stage}\``).test(skill));
+  if (unnamed.length) throw new Error(`SKILL.md never names the stage ${unnamed.join(', ')}`);
+  if (/write-payload|write-profile/.test(skill)) throw new Error('SKILL.md saves by hand, which puts text a hostile repository influenced through the orchestrator');
+  return 'ok';
+});
+
+check('every stage an agent fills is validated, resumable, and in one table', async () => {
+  // The names used to be spelled in four files. The resumable list said 'reconcile' while every write path said
+  // 'profile', so every resume redid the most expensive stage. Seven of eight stages were once accepted unchecked.
+  const { STAGES } = await import('../core/lib/state.mjs');
+  const { validateStage } = await import('../core/lib/validate.mjs');
+  const { STAGE_AGENTS, RUN_STAGES } = agentsModule;
+  for (const stage of Object.keys(STAGE_AGENTS)) {
+    if (!RUN_STAGES.includes(stage) && !STAGES.includes(stage)) throw new Error(`"${stage}" is filled by an agent and not tracked, so a resume would redo it forever`);
+    const { ok } = validateStage(stage, { nonsense: true }, { key: 'acme.none', agent: STAGE_AGENTS[stage], agentId: 'x' });
+    if (ok) throw new Error(`"${stage}" accepts nonsense`);
+  }
+  // The advisory check has its own script. If an agent could fill it, an injected one could report a clean result.
+  if (validateStage('dependencies', {}, {}).ok) throw new Error('an agent could file a dependency check');
+  const written = new Set([...Object.keys(STAGE_AGENTS), 'clone', 'dependencies', 'render']);
+  const orphan = STAGES.filter((s) => !written.has(s));
+  if (orphan.length) throw new Error(`core/lib/state.mjs tracks ${orphan.join(', ')} and nothing can ever write it`);
+  return `${Object.keys(STAGE_AGENTS).length} agent stages`;
 });
 
 check('every path in the package.json files allowlist exists', () => {
@@ -673,7 +710,7 @@ check('claude plugin validate passes', () => {
 });
 
 check('core modules import cleanly', async () => {
-  const mods = ['paths', 'state', 'validate', 'clone', 'target', 'version', 'lockfile', 'advisories', 'injection', 'render'];
+  const mods = ['paths', 'agents', 'state', 'results', 'validate', 'clone', 'target', 'version', 'lockfile', 'advisories', 'injection', 'render'];
   for (const m of mods) {
     const mod = await import(join(ROOT, 'core', 'lib', `${m}.mjs`));
     if (!mod || typeof mod !== 'object') throw new Error(`core/lib/${m}.mjs did not export anything`);

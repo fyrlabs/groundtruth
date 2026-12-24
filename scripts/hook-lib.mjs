@@ -7,9 +7,16 @@
 // cloning outside the project tree, quarantining control files, agent tool grants, and validator
 // enforcement — are the real boundary, and these hooks are defence in depth on top of them.
 
-import { appendFileSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { agentName, isPipelineAgent } from '../core/lib/agents.mjs';
+import { cloneRoot, stateRoot } from '../core/lib/paths.mjs';
+import { canonicalUrl } from '../core/lib/validate.mjs';
+
+// Re-exported, not reimplemented. A second copy of these lived here "in agreement" with paths.mjs, and a guard
+// or a log that watches a different directory than the one the pipeline uses protects nothing.
+export { cloneRoot, stateRoot };
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -40,6 +47,11 @@ export function deny(reason) {
   emit({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } });
 }
 
+// Keep an agent from finishing. `reason` is its next instruction.
+export function block(reason) {
+  emit({ decision: 'block', reason });
+}
+
 // Warn without blocking, and add context the agent should factor in.
 export function warn(reason, extra = {}) {
   emit({ systemMessage: reason, hookSpecificOutput: { hookEventName: extra.event || 'PostToolUse', additionalContext: reason } });
@@ -66,22 +78,12 @@ export function toolInputPath(input = {}) {
   return input.file_path || input.path || input.notebook_path || input.pattern || '';
 }
 
-// The clone root. Content under it is untrusted by definition. Must agree with core/lib/paths.mjs —
-// a guard that watches a different directory than the one clone.mjs writes to protects nothing.
-export function cloneRoot() {
-  if (process.env.GROUNDTRUTH_CLONE_DIR) return resolve(process.env.GROUNDTRUTH_CLONE_DIR);
-  return join(process.env.HOME || '', '.cache', 'groundtruth', 'sources');
-}
-
-export function stateRoot() {
-  if (process.env.GROUNDTRUTH_STATE_DIR) return resolve(process.env.GROUNDTRUTH_STATE_DIR);
-  if (process.env.CLAUDE_PLUGIN_DATA) return join(resolve(process.env.CLAUDE_PLUGIN_DATA), 'groundtruth');
-  return join(process.cwd(), '.claude', 'groundtruth');
-}
-
 export function logEvent(kind, data) {
   try {
-    const dir = join(stateRoot(), 'audit');
+    // The guards run in every session that has the plugin, so a project without a run gets no folder of ours.
+    const root = stateRoot();
+    const data = process.env.CLAUDE_PLUGIN_DATA;
+    const dir = join(data && !existsSync(join(root, 'runs')) ? resolve(data) : root, 'audit');
     mkdirSync(dir, { recursive: true });
     appendFileSync(join(dir, 'hooks.jsonl'), `${JSON.stringify({ kind, at: new Date().toISOString(), ...data })}\n`);
   } catch {
@@ -131,12 +133,33 @@ export function recordRead(payload) {
       // A read of a path that no longer exists still gets logged; canonicalIn will simply not match.
     }
     appendFileSync(join(dir, 'reads.jsonl'), `${JSON.stringify({
-      agent: payload.agent_type || payload.agent_id || 'unknown',
+      agent: agentName(payload.agent_type || payload.agent_id || 'unknown'),
       path: canonicalPath,
       tool: payload.tool_name || '',
       // Which commit was read. A log entry outlives the run, and the same path at another commit is
       // different evidence.
       sha: recordedSha(dir),
+      at: new Date().toISOString(),
+    })}\n`);
+  } catch {
+    // Recording must never break a tool call.
+  }
+}
+
+// The same for web pages. A live verdict cites an address, and an address is only evidence if this agent opened
+// it. Kept per agent id, not per repository, because a page does not say which repository it was opened for.
+export function recordFetch(payload) {
+  try {
+    if (payload.tool_name !== 'WebFetch' || !isPipelineAgent(payload.agent_type)) return;
+    // Both the address asked for and the one that answered: they differ after a redirect.
+    const urls = [payload.tool_input?.url, payload.tool_response?.url].map(canonicalUrl).filter(Boolean);
+    if (!urls.length) return;
+    mkdirSync(stateRoot(), { recursive: true });
+    appendFileSync(join(stateRoot(), 'fetches.jsonl'), `${JSON.stringify({
+      agent: agentName(payload.agent_type),
+      agent_id: payload.agent_id ?? null,
+      urls: [...new Set(urls)],
+      code: payload.tool_response?.code ?? null,
       at: new Date().toISOString(),
     })}\n`);
   } catch {

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { repoKey, repoParts, stateRoot, cloneRoot, ensureStateRoot, paths } from '../core/lib/paths.mjs';
-import { loadState, saveState, startRun, writeJson, readJson, setRepoStage, readPayload, repoProgress, writePayload, emptyState } from '../core/lib/state.mjs';
+import { loadState, saveState, startRun, writeJson, readJson, setRepoStage, readPayload, repoProgress, writeResult, emptyState } from '../core/lib/state.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -26,7 +26,7 @@ function inTempState(fn) {
 export default ({ test, assert }) => {
   // The runner only invokes mod.default, so a named export would be silently skipped — the same
   // 'a check looked implemented and never ran' failure the layout script exists to prevent.
-  writePayloadTests({ test, assert });
+  writeResultTests({ test, assert });
 
   test('repo identity distinguishes same-named repos in different orgs', () => {
     assert.equal(repoKey('https://github.com/acme/tool'), 'acme.tool');
@@ -114,7 +114,7 @@ export default ({ test, assert }) => {
     inTempState(() => {
       ensureStateRoot();
       startRun({ newRepos: ['acme.tool'] });
-      writePayload('acme.tool', 'technical', { verdicts: [{ claim_id: 'c1' }] });
+      writeResult('acme.tool', 'technical', { verdicts: [{ claim_id: 'c1' }] });
       const { complete } = repoProgress('acme.tool');
       assert.ok(complete.includes('technical'), 'a stage with a payload was not reported complete');
       assert.equal(readPayload('acme.tool', 'technical').verdicts.length, 1);
@@ -174,7 +174,7 @@ export default ({ test, assert }) => {
 // success-marker-over-a-total-miss failure this pipeline exists to prevent, happening inside its own
 // tooling. `--file` is now input only.
 
-function writePayloadTests({ test, assert }) {
+function writeResultTests({ test, assert }) {
   const script = join(ROOT, 'scripts', 'write-payload.mjs');
   const profile = {
     schema_version: 1,

@@ -28,15 +28,35 @@
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/guard-write.mjs\""
           }
         ]
+      },
+      {
+        "matcher": "SubagentHandback",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/save-result.mjs\""
+          }
+        ]
       }
     ],
     "PostToolUse": [
       {
-        "matcher": "Read|Glob|Grep",
+        "matcher": "Read|Glob|Grep|WebFetch",
         "hooks": [
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/scrub-read.mjs\""
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "matcher": "^groundtruth:",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/save-result.mjs\""
           }
         ]
       }

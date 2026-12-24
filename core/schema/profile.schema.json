@@ -9,7 +9,6 @@
     "schema_version",
     "repo",
     "analyzed_at",
-    "tiers",
     "prose",
     "claims",
     "coverage"
@@ -364,8 +363,14 @@
               ],
               "properties": {
                 "agent": {
-                  "type": "string",
-                  "maxLength": 60
+                  "enum": [
+                    "technical-verifier",
+                    "community-verifier",
+                    "conflicts-verifier",
+                    "spot-checker",
+                    "meta-reconciler"
+                  ],
+                  "description": "Who gave the verdict. The read log is kept under the same names."
                 },
                 "tier": {
                   "enum": [
@@ -382,6 +387,16 @@
                     "type": "string",
                     "maxLength": 400
                   }
+                },
+                "cited_urls": {
+                  "type": "array",
+                  "maxItems": 8,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^https://",
+                    "maxLength": 400
+                  },
+                  "description": "Pages behind a live verdict, repeated from that agent's own result. A page never makes a claim code-verified."
                 },
                 "summary": {
                   "type": "string",

@@ -211,16 +211,20 @@ because `README.md` and `readme.MD` are one file on a case-insensitive volume.
 with delimited sections: rejected, a payload containing the delimiter closes the section and emits
 its own. JSON has a terminator.
 
-**Tradeoff.** Agents cannot express a verdict about something that is not a file in the repo — a live
-benchmark number, for instance. Those are `unverifiable` and need no citation. And a verdict on a file
+**Amended in 0.4.1.** The two agents with web access may cite a page they opened, in `cited_urls`. See 19.
+
+**Tradeoff.** A verdict on a file
 the agent read *for the wrong reason* still passes: the validator proves the read happened, not that
 it was honest.
 
 ## 7. The verifiers have disjoint evidence surfaces
 
 **Decision.** `technical-verifier` reads manifests, source, and tests; `community-verifier` reads
-licensing, git metadata, and live pages; `conflicts-verifier` reads installers, adapters, and hooks.
+licensing, project documents such as `SECURITY.md` and audit reports, and live pages; `conflicts-verifier` reads installers, adapters, and hooks.
 `verify-layout.mjs` and the agent prompts both state the boundary.
+
+**Amended in 0.4.1.** Project documents had no owner: each verifier skipped `AUDIT.md` as somebody else's, so a claim
+of an audit could only be settled by the reconciler stepping in.
 
 **Reasoning.** Self-consistency research is unambiguous that verifiers sharing inputs and priors fail
 together. All three originally received the same `ANALYSIS_REPORT` and `REPO_PATH` on the same model
@@ -324,7 +328,8 @@ saying so would be a false guarantee in a document whose subject is guarantees.
 are the second line. Managed settings only: not available to an open-source plugin.
 
 **Tradeoff.** A hostile project can disable hooks. Layers 1 and 2 — clone placement and validator
-enforcement — still hold, and that is stated in both the code and the docs.
+enforcement — still hold, and that is stated in both the code and the docs. Since 0.4.1 results are saved by a
+hook (18), so with hooks off nothing is filed: the run stops instead of finishing unchecked.
 
 ## 13. The core is harness-neutral; the plugin is one adapter
 
@@ -495,3 +500,71 @@ example project's dependencies are not the project's.
 **Tradeoff.** Package names and versions leave the machine, which for a private repository is a disclosure.
 Packages pulled from git or a private registry cannot be compared and are counted as such. The service is run by
 someone else, and it can change or be down.
+
+---
+
+## 18. An agent's result is its final message, and a hook files it under a ticket
+
+**Decision.** No agent has a shell or can write. When an agent of this pipeline finishes, `save-result.mjs` receives
+its message from the host, takes the JSON object that carries the agent's ticket, validates it, and stores it. A
+rejection goes back to the agent with the reasons, at most three times, after which the stage is marked failed. The
+ticket comes from `state.mjs ticket`, which the orchestrator runs before each dispatch. It stands for one repository,
+one stage and one commit, and works once. State keeps only its hash.
+
+**Reasoning.** Eight of nine prompts told their agent to pipe its result into `write-payload.mjs`, and only the ninth
+had a shell. In a simulated run of the installed plugin, ten results out of ten were lost. The ninth agent held a
+shell for no reason except saving, and its save was refused by our own guard whenever the profile mentioned `git` or
+`install`.
+
+Saving has to go through the validator while the agent can still fix what is wrong. Found any later, by a
+reconciler that did not do the reading, the only remedy left is to drop the verdict.
+
+What a hostile repository can influence is the text of the message. So the message decides nothing except its own
+content. A name or a path in it would let an injected agent file a result as another agent, or for another
+repository. The state folder is readable to agents, so a ticket stored there in the open could be borrowed.
+
+**Alternatives considered.** Giving the agents a shell: rejected, that hands one to every process that reads
+untrusted text, to solve a filing problem. The orchestrator saving the JSON it receives: rejected. It has to retype up
+to 200 claims into a command, it may change them on the way, a line in a payload can end the command early, and text
+from the repository then sits inside a shell command. An MCP server with a save tool: rejected, a running process and
+a protocol for what one hook does. Recognising the stage from the agent's name alone, with no ticket: rejected, two
+repositories analysed in parallel have an agent of each kind, and only the message would say which is which.
+
+**Tradeoff.** Hooks can be switched off by the project a session runs in, and then nothing is saved. The orchestrator
+checks what was saved after every dispatch and stops with that explanation. How the host delivers a final message is
+its own business and has already changed once, which is why the hook listens in two places.
+
+---
+
+## 19. A live verdict cites the page it was read from
+
+**Decision.** The spot-checker and the community verifier may cite web pages in `cited_urls`. A page counts only if the
+fetch hook saw this agent open it. In the profile, a page counts only if that agent's saved result cites it. A page can
+contradict a claim or support a `self-reported` one. It never makes a claim `code-verified`.
+
+**Reasoning.** Every verdict had to cite a file, and the spot-checker has no access to files. All it found was rejected,
+or carried a `README.md` it had never opened.
+
+**Alternatives considered.** Exempting live verdicts from citation: rejected, that is the one rule that separates a
+finding from a guess. A fifth tier for "confirmed by a live page": left for a decision of its own, since it changes
+what every reader has learned the tiers mean.
+
+**Tradeoff.** A claim that a page plainly confirms still reads `self-reported`, with the page linked next to it. The hook
+proves the page was opened, not what it said.
+
+---
+
+## 20. The scrubber works on the pipeline's reads, in the shape the host uses
+
+**Decision.** `scrub-read.mjs` replaces injected text inside the structured result of Read, Grep, Glob and WebFetch and
+returns an object of the same shape. It acts for agents of this pipeline and for anything read from a clone, and
+nowhere else. Line breaks inside a replaced span are kept.
+
+**Reasoning.** The host sends objects and ignores a replacement of another shape. The hook looked for a string, so it
+had never replaced anything, and its tests sent strings. Once it worked, it would also have rewritten the user's own
+files on their way to the user's own session, wherever one quotes an attack. Dropping line breaks would move every
+later line, and citations are checked by line.
+
+**Alternatives considered.** Running it on every read in the session: rejected for the reason above.
+
+**Tradeoff.** A hostile file that the user opens outside a clone and outside this pipeline is not scrubbed.

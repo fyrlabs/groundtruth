@@ -72,21 +72,21 @@ input is hostile by default. Four layers, in the order of what they actually buy
 
 1. **Structure** — clones live outside the project tree, and cloning into the project is refused.
    Files that instruct an AI agent are moved out of the working copy before anything reads it. Clones
-   are read-only, and no agent holds `Write` or `Edit`. This is the real boundary, and no settings
+   are read-only, and no agent holds `Write`, `Edit` or a shell. This is the real boundary, and no settings
    file can switch it off.
-2. **Validation** — agents emit JSON, never markdown, and cited files must exist. This defeats
+2. **Validation** — agents emit JSON, never markdown, and may cite only files and pages they opened. This defeats
    output-format forgery, which no instruction-level defence can touch: a README containing a block
    shaped like Groundtruth's own output is *data shaped like output*, not an instruction.
 3. **Hooks** — guards block fetch-and-execute, credential reads, clone mutation, and writes to
-   harness configuration including Groundtruth's own installed copy. One agent holds `Bash`, and that
-   is a real limitation rather than a solved problem: a shell can write a file whatever tools an agent
-   holds. `SECURITY.md` says so plainly and names the opt-in mitigation.
+   harness configuration including Groundtruth's own installed copy. Another one replaces text aimed at
+   an AI agent before the agent sees it, and another checks and saves each agent's result.
 4. **Optional guardrails** — `node scripts/install-guardrails.mjs` writes permission deny rules and
-   sandbox settings that a plugin is not permitted to ship. Apply these if the Bash limitation matters
-   to you.
+   sandbox settings that a plugin is not permitted to ship.
 
 **Hooks are advisory.** A `.claude/settings.json` in your working directory can set
 `disableAllHooks` and turn them off, which is exactly why the structural layer carries the guarantee.
+Results are saved by a hook as well, so with hooks off a run stops and says so instead of finishing with
+nothing behind it.
 
 [SECURITY.md](SECURITY.md) states the threat model and, just as importantly, what is **not**
 defended — including that `WebFetch` exfiltration cannot be contained by any shipped configuration.
@@ -158,8 +158,9 @@ Sonnet 5.5 on the Anthropic API, 4.6 on Claude Platform on AWS, and 4.5 on Bedro
 would hand some users a model nobody chose and would go stale silently. Pin one when you want
 reproducibility over currency.
 
-Whatever you choose is recorded in the run's state and surfaces in `report.provenance.json`, so a
-published profile can say which model produced each claim. Nothing is backfilled with a guess.
+Whatever you choose is recorded with each result and surfaces in `report.provenance.json`, so a published
+profile can say which model each agent was asked to run on. Your session can substitute another one without
+telling the plugin. Nothing is backfilled with a guess.
 
 Check what a run would use:
 
@@ -179,7 +180,8 @@ npm run verify:layout # the invariants that catch distribution mistakes
 with nine agents and one command that no harness could discover, because nothing checked layout. The
 invariants now cover that, plus: agent names that would resolve double-prefixed under plugin
 scoping, `SKILL.md` without frontmatter, a `package.json` `files` allowlist that would ship a plugin
-without its manifest, tools named in a prompt but not granted, and `Write` granted to any agent.
+without its manifest, tools named in a prompt but not granted, `Write` or a shell granted to any agent, and an agent whose
+result has nowhere to go.
 
 ## Multi-harness support
 
@@ -218,8 +220,8 @@ needs a validator, a clone step, or a provenance graph.
 
 ## Honest limitations
 
-- **Benchmarks are not reproduced.** A project's own numbers stay `self-reported` unless an
-  independent source corroborates them.
+- **Benchmarks are not reproduced.** A speed or throughput figure that only a run could settle is
+  `unverifiable`, whether or not the project ships its benchmark.
 - **Live data decays.** Stars, commit dates, and issue counts are point-in-time; each carries an
   observation date for that reason.
 - **Authenticated sources are invisible.** Private registries and paywalled advisories are

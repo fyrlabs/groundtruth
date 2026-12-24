@@ -30,19 +30,24 @@ export function repoParts(key) {
 
 // State must never be shared between unrelated projects by accident, and must never live inside
 // the plugin directory (an update would clobber it).
+//
+// CLAUDE_PLUGIN_DATA is not consulted. The host sets it for hook processes and not for commands run through
+// its shell, so the hooks kept their read log in one folder while the validator looked in another, and an
+// installed plugin rejected every profile for having no read log.
 export function stateRoot() {
   const override = process.env.GROUNDTRUTH_STATE_DIR;
   if (override) return resolve(override);
 
-  if (process.env.CLAUDE_PLUGIN_DATA) return join(resolve(process.env.CLAUDE_PLUGIN_DATA), 'groundtruth');
-
-  const cwd = process.cwd();
-  for (const dir of SKILL_DIRS) {
-    const candidate = join(cwd, dir);
-    if (existsSync(join(candidate, 'state'))) return candidate;
+  // An existing run decides. A hook runs wherever the session's shell last moved to, and the host tells it
+  // which project it belongs to.
+  for (const base of [process.cwd(), process.env.CLAUDE_PROJECT_DIR].filter(Boolean)) {
+    for (const dir of SKILL_DIRS) {
+      const candidate = join(resolve(base), dir);
+      if (existsSync(join(candidate, 'runs'))) return candidate;
+    }
   }
   // Default to the project so per-project research stays separable, which is the whole point.
-  return join(cwd, SKILL_DIRS[0]);
+  return join(process.cwd(), SKILL_DIRS[0]);
 }
 
 export function ensureStateRoot() {

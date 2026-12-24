@@ -18,7 +18,7 @@ import { findAdvisories } from '../core/lib/advisories.mjs';
 import { cloneHead } from '../core/lib/clone.mjs';
 import { readLockfiles } from '../core/lib/lockfile.mjs';
 import { ensureStateRoot, paths, repoDir } from '../core/lib/paths.mjs';
-import { readManifest, readPayload, writePayload } from '../core/lib/state.mjs';
+import { readManifest, readPayload, writeResult } from '../core/lib/state.mjs';
 
 ensureStateRoot();
 
@@ -69,7 +69,7 @@ async function check(key) {
   const comparable = packages.filter((p) => p.from === 'registry').length;
 
   const save = (advisories) => {
-    writePayload(key, 'dependencies', { ...base, advisories });
+    writeResult(key, 'dependencies', { ...base, advisories });
     return advisories;
   };
   // A check that did not finish keeps the last one that did, dated, and says that this one failed.

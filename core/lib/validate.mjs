@@ -14,7 +14,9 @@
 
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+import { AGENT_STAGES, agentName, JUDGES, RUN_STAGES, STAGE_AGENTS, WEB_JUDGES } from './agents.mjs';
 import { repoDir, stateRoot } from './paths.mjs';
+import { parseTarget } from './target.mjs';
 
 const TIERS = new Set(['code-verified', 'self-reported', 'contradicted', 'unverifiable']);
 const DOWNGRADES = new Set(['risk-of-bias', 'imprecision', 'inconsistency', 'indirectness', 'publication-bias']);
@@ -26,6 +28,7 @@ const LIMITS = {
   claimText: 500,
   summary: 1000,
   citedFiles: 8,
+  citedUrls: 8,
   prose: 1400,
   techStack: 40,
   platforms: 20,
@@ -148,6 +151,66 @@ function repoStateDir(key) {
   return join(stateRoot(), 'repos', key);
 }
 
+// One spelling per page, so a citation and the fetch behind it compare equal.
+export function canonicalUrl(value) {
+  try {
+    const url = new URL(String(value));
+    if (url.protocol === 'http:') url.protocol = 'https:'; // the fetch tool upgrades these itself
+    if (url.protocol !== 'https:' || url.username || url.password) return null;
+    url.hash = '';
+    return url.href.replace(/\/$/, '');
+  } catch {
+    return null;
+  }
+}
+
+// The pages one agent opened, from the log the fetch hook keeps. By agent id: a page that somebody else opened,
+// or that this kind of agent opened last month, is not something this agent saw.
+function fetchedBy(agentId) {
+  const pages = new Set();
+  try {
+    for (const line of readFileSync(join(stateRoot(), 'fetches.jsonl'), 'utf8').split('\n').filter(Boolean)) {
+      try {
+        const entry = JSON.parse(line);
+        if (entry.agent_id === agentId) for (const url of entry.urls) pages.add(url);
+      } catch { /* a truncated final line */ }
+    }
+  } catch { /* nothing fetched */ }
+  return pages;
+}
+
+// Web pages behind a verdict. `known` is the set they must come from.
+function checkCitedUrls(errors, where, verdict, agent, known, missing) {
+  const urls = verdict.cited_urls ?? [];
+  if (!Array.isArray(urls)) {
+    fail(errors, `${where}.cited_urls: must be an array`);
+    return [];
+  }
+  if (urls.length > LIMITS.citedUrls) fail(errors, `${where}.cited_urls: ${urls.length} exceeds ${LIMITS.citedUrls}`);
+  if (urls.length && agent && !WEB_JUDGES.includes(agent)) {
+    fail(errors, `${where}.cited_urls: the ${agent} has no web access, so it cannot cite a page`);
+    return [];
+  }
+  const good = [];
+  for (const raw of urls) {
+    const url = canonicalUrl(raw);
+    if (!url) fail(errors, `${where}.cited_urls: ${JSON.stringify(raw)} is not an https address`);
+    else if (known && !known.has(url)) fail(errors, `${where}.cited_urls: ${url} ${missing}`);
+    else good.push(url);
+  }
+  return good;
+}
+
+// The pages an agent's saved result cites. A profile may repeat those and add none.
+function savedUrls(key, agent) {
+  try {
+    const saved = JSON.parse(readFileSync(join(repoStateDir(key), `${AGENT_STAGES[agent]}.json`), 'utf8'));
+    return new Set((saved.verdicts || []).flatMap((v) => v.cited_urls || []).map(canonicalUrl).filter(Boolean));
+  } catch {
+    return new Set();
+  }
+}
+
 function recordedSha(key) {
   try {
     return JSON.parse(readFileSync(join(repoStateDir(key), 'manifest.json'), 'utf8')).sha ?? null;
@@ -196,16 +259,27 @@ export function validateProfile(profile, { key, enforceReads = true } = {}) {
 
     const verdicts = Array.isArray(c.verdicts) ? c.verdicts : [];
     if (verdicts.length === 0) {
+      // No verifier's evidence covered it. That is a result, and the count exists to show it. Rejecting such
+      // claims meant the only way to file a profile was to leave them out, and the count was always zero.
       uncovered += 1;
-      fail(errors, `${where}: no verdicts — an unreviewable claim must be tiered unverifiable, not code-verified`);
+      if (c.tier !== 'unverifiable') fail(errors, `${where}: no verdicts, so its tier must be unverifiable, not ${JSON.stringify(c.tier)}`);
     }
 
     const citedByVerdict = new Map();
     for (const [j, v] of verdicts.entries()) {
       const vw = `${where}.verdicts[${j}]`;
       checkTier(errors, vw, v.tier);
+      // Left to the model, one run wrote `technical-verifier` and the next `technical`, and the second was
+      // rejected 72 times over for files the agent had read. Say what is wrong once.
+      if (typeof v.agent === 'string') v.agent = agentName(v.agent);
+      if (!JUDGES.includes(v.agent)) {
+        fail(errors, `${vw}.agent: ${JSON.stringify(v.agent)} is not one of ${JUDGES.join(', ')}`);
+        continue;
+      }
       const files = Array.isArray(v.cited_files) ? v.cited_files : [];
-      if (files.length === 0) fail(errors, `${vw}.cited_files: empty — every verdict needs at least one cited file`);
+      const urls = checkCitedUrls(errors, vw, v, v.agent, savedUrls(key, v.agent), `is not cited in the ${v.agent}'s own result`);
+      if (!files.length && !(v.cited_urls || []).length) fail(errors, `${vw}: nothing cited — every verdict needs a file, or for a live check a web page`);
+      if (!files.length && v.tier === 'code-verified') fail(errors, `${vw}: code-verified means a file in the repository confirms it, and none is cited`);
       if (files.length > LIMITS.citedFiles) fail(errors, `${vw}.cited_files: ${files.length} exceeds ${LIMITS.citedFiles}`);
 
       const real = new Set();
@@ -239,9 +313,14 @@ export function validateProfile(profile, { key, enforceReads = true } = {}) {
     // Compare canonical paths, not strings: README.md and readme.MD are one file on a
     // case-insensitive volume, and ./README.md is the same file spelled differently. Comparing raw
     // strings let a model defeat the correlation rule by varying its capitalisation.
-    const canonicalSets = verdicts.map((v) => new Set(
-      (v.cited_files || []).map((f) => canonicalIn(root, f)).map((p) => p.toLowerCase()),
-    ));
+    const spelled = new Map();
+    const canonicalSets = verdicts.map((v) => new Set([
+      ...(v.cited_files || []).map((f) => canonicalIn(root, f)).map((p) => {
+        spelled.set(p.toLowerCase(), p);
+        return p.toLowerCase();
+      }),
+      ...(Array.isArray(v.cited_urls) ? v.cited_urls : []).map(canonicalUrl).filter(Boolean),
+    ]));
 
     const distinctAgents = new Set(verdicts.map((v) => v.agent));
     if (distinctAgents.size > 1) {
@@ -268,10 +347,12 @@ export function validateProfile(profile, { key, enforceReads = true } = {}) {
       // words and got it wrong; deriving the sentence from a recorded value removes that class of bug.
       if (shared.length) {
         const realRoot = canonicalIn(root, '.');
-        c.shared_files = shared.map((f) => relative(realRoot, f) || f);
+        // Back to the real spelling first. Taking the lower-case form relative to a root with capitals in it, such as
+        // a home folder on a Mac, climbs out of the clone and prints the user's own path in the report.
+        c.shared_files = shared.map((f) => (spelled.has(f) ? relative(realRoot, spelled.get(f)) : f));
       }
       if (shared.length && c.correlated !== true) {
-        fail(errors, `${where}: agents share evidence (${shared.join(', ')}) — their agreement carries no ` +
+        fail(errors, `${where}: agents share evidence (${c.shared_files.join(', ')}) — their agreement carries no ` +
           'independent weight, so it must be disclosed with correlated: true. The tier may stand if the ' +
           'cited file genuinely settles the claim.');
       }
@@ -530,12 +611,26 @@ const VERDICT_STAGE_EXTRAS = {
   community: ['license', 'authorship', 'health', 'distribution', 'flags'],
   conflicts: ['platform_support', 'install', 'conflicts', 'dependency_risk'],
   spotcheck: ['live', 'advisories', 'deprecation', 'independent_sources', 'reception'],
-  drift: ['drift_level', 'reason', 'recorded_sha', 'remote_sha'],
+  // Its fields are text and are checked by name below. Listed here, they had to be objects, and every drift
+  // result was rejected for having the shape its own prompt asked for.
+  drift: [],
 };
+
+function analysisIds(key) {
+  try {
+    return new Set(JSON.parse(readFileSync(join(repoStateDir(key), 'analysis.json'), 'utf8')).claims.map((c) => c.id));
+  } catch {
+    return null;
+  }
+}
 
 const ALLOWED_DRIFT_LEVELS = new Set(['NO_DRIFT', 'CONTENT_DRIFT', 'SEMANTIC_DRIFT', 'UNKNOWN_DRIFT']);
 
-export function validateVerdictFile(payload, { stage } = {}) {
+//
+// With `agent`, the citations are checked too: the files must exist and be in that agent's read log, the pages
+// in its fetch log. The agent is still there to correct them. Found only at the end, by a reconciler that did
+// not do the reading, the one remedy left is to drop the verdict.
+export function validateVerdictFile(payload, { stage, key = null, agent = null, agentId = null } = {}) {
   const errors = [];
   const extras = VERDICT_STAGE_EXTRAS[stage];
   if (!extras) return { ok: true, errors: [] };
@@ -544,7 +639,13 @@ export function validateVerdictFile(payload, { stage } = {}) {
     return { ok: false, errors: ['payload: must be a JSON object'] };
   }
 
+  const root = agent && key ? repoDir(key) : null;
+  const reads = root ? loadReadLog(key)?.get(agent) ?? new Set() : null;
+  const pages = agent ? fetchedBy(agentId) : null;
+  const claimIds = root ? analysisIds(key) : null;
+
   const verdicts = payload.verdicts;
+  if (stage !== 'drift' && verdicts === undefined) fail(errors, 'verdicts: missing — send an empty array if no claim falls to you');
   if (verdicts !== undefined) {
     if (!Array.isArray(verdicts)) {
       fail(errors, 'verdicts: must be an array');
@@ -555,13 +656,21 @@ export function validateVerdictFile(payload, { stage } = {}) {
         const where = `verdicts[${i}]`;
         if (!v || typeof v !== 'object') { fail(errors, `${where}: not an object`); continue; }
         if (!/^c[0-9]{1,3}$/.test(String(v.claim_id || ''))) fail(errors, `${where}.claim_id: must match c<number>`);
+        else if (claimIds && !claimIds.has(v.claim_id)) fail(errors, `${where}.claim_id: ${v.claim_id} is not a claim in the analysis`);
         checkTier(errors, where, v.tier);
         const files = Array.isArray(v.cited_files) ? v.cited_files : [];
-        if (files.length === 0) fail(errors, `${where}.cited_files: empty — a verdict with no citation is a guess`);
+        checkCitedUrls(errors, where, v, STAGE_AGENTS[stage], pages, 'was not opened by this agent in this run');
+        if (!files.length && !(v.cited_urls || []).length) {
+          fail(errors, `${where}: nothing cited — name the files you read in cited_files${WEB_JUDGES.includes(STAGE_AGENTS[stage]) ? ', or the pages you opened in cited_urls' : ''}. A verdict with no citation is a guess`);
+        }
+        if (!files.length && v.tier === 'code-verified') fail(errors, `${where}: code-verified needs a cited file in the repository. A web page cannot verify code`);
         if (files.length > LIMITS.citedFiles) fail(errors, `${where}.cited_files: ${files.length} exceeds ${LIMITS.citedFiles}`);
         for (const f of files) {
           if (typeof f !== 'string' || !f || f.startsWith('/') || f.includes('..')) {
             fail(errors, `${where}.cited_files: ${JSON.stringify(f)} is not a clone-relative path`);
+          } else if (root) {
+            const real = checkCitedFile(errors, where, f, root);
+            if (real && !reads.has(real.toLowerCase())) fail(errors, `${where}.cited_files: ${JSON.stringify(f)} was not opened with Read by the ${agent} at this commit`);
           }
         }
         checkString(errors, `${where}.summary`, v.summary, 1, 800, { required: false });
@@ -579,6 +688,8 @@ export function validateVerdictFile(payload, { stage } = {}) {
       fail(errors, `drift_level: must be one of ${[...ALLOWED_DRIFT_LEVELS].join(', ')}`);
     }
     checkString(errors, 'reason', payload.reason, 1, LIMITS.summary);
+    checkString(errors, 'recorded_sha', payload.recorded_sha, 7, 40, { required: false });
+    checkString(errors, 'remote_sha', payload.remote_sha, 7, 40, { required: false });
     // An undecidable comparison must escalate, never default into a full re-analysis.
     if (payload.drift_level === 'UNKNOWN_DRIFT' && payload.recommendation) {
       fail(errors, 'UNKNOWN_DRIFT must not carry a recommendation — it escalates to the user');
@@ -605,6 +716,55 @@ export function validateVerdictFile(payload, { stage } = {}) {
   }
 
   return { ok: errors.length === 0, errors };
+}
+
+// Discovery and triage are read by the orchestrator and turned into clones, so every address must be one the
+// clone step would take, and triage may only sort what discovery found.
+function validateRunFile(payload, { stage }) {
+  const errors = [];
+  if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return { ok: false, errors: ['payload: must be a JSON object'] };
+  const entries = (field, demanded, max) => {
+    if (!Array.isArray(payload[field])) {
+      fail(errors, `${field}: must be an array`);
+      return [];
+    }
+    if (payload[field].length > max) fail(errors, `${field}: ${payload[field].length} exceeds ${max}`);
+    for (const [i, entry] of payload[field].entries()) {
+      if (!parseTarget(entry?.url ?? '')) fail(errors, `${field}[${i}].url: ${JSON.stringify(entry?.url)} is not a GitHub repository address`);
+      for (const name of demanded) checkString(errors, `${field}[${i}].${name}`, entry?.[name], 1, 500);
+    }
+    return payload[field];
+  };
+
+  if (stage === 'discovery') {
+    checkString(errors, 'domain', payload.domain, 1, 200);
+    entries('candidates', ['description', 'why_relevant'], 15);
+    return { ok: errors.length === 0, errors };
+  }
+  const sorted = [
+    ...entries('enter_pipeline', ['reason'], 15),
+    ...entries('watchlist', ['reason', 'promotion_signal', 'check_again'], 15),
+    ...entries('rejected', ['reason'], 15),
+  ];
+  let found = null;
+  try {
+    found = new Set(JSON.parse(readFileSync(join(stateRoot(), 'discovery.json'), 'utf8')).candidates.map((c) => parseTarget(c.url)?.key));
+  } catch { /* nothing to compare with */ }
+  for (const entry of sorted) {
+    const target = parseTarget(entry?.url ?? '')?.key;
+    if (found && target && !found.has(target)) fail(errors, `${entry.url} was not among the discovery candidates`);
+  }
+  return { ok: errors.length === 0, errors };
+}
+
+// The one gate. Every stage an agent fills is listed in agents.mjs, and one that is not here is refused.
+export function validateStage(stage, payload, { key = null, agent = null, agentId = null } = {}) {
+  if (!Object.hasOwn(STAGE_AGENTS, stage)) return { ok: false, errors: [`unknown stage: ${stage}. Known: ${Object.keys(STAGE_AGENTS).join(', ')}`] };
+  if (RUN_STAGES.includes(stage)) return validateRunFile(payload, { stage });
+  // enforceReads on: the write is the moment the read log still corresponds to this run.
+  if (stage === 'profile') return validateProfile(payload, { key, enforceReads: true });
+  if (stage === 'analysis') return validateClaimFile(payload, { key });
+  return validateVerdictFile(payload, { stage, key, agent, agentId });
 }
 
 export { LIMITS, TIERS, ALLOWED_DRIFT_LEVELS };

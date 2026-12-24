@@ -1,10 +1,9 @@
 #!/usr/bin/env node
-// Write and validate an agent payload. The single write path for pipeline data.
+// Validate a payload and store it, by hand.
 //
-// Agents cannot use the Write tool: it cannot create intermediate directories, and granting it to
-// nine agents that all read attacker-controlled repositories is the self-escalation hole this
-// pipeline exists to close (an injected instruction plus Write would let a repo rewrite an agent's
-// own prompt for the next run). They pipe JSON here instead.
+// Agents do not use this. Their results are saved by scripts/save-result.mjs, a hook. This is for a person who
+// wants to file or repair a payload, and for the tests. It applies the same rules, except that it cannot know
+// which agent did the reading, so it does not compare a verifier's citations with the read log.
 //
 // Usage: write-payload.mjs <stage> <repo-key> [--file <path>]  <<<'{...}'
 //
@@ -17,10 +16,10 @@
 
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
-import { ensureStateRoot, repoStateDir } from '../core/lib/paths.mjs';
-import { validateProfile, validateClaimFile, validateVerdictFile } from '../core/lib/validate.mjs';
-import { writeJson } from '../core/lib/state.mjs';
-import { setRepoStage } from '../core/lib/state.mjs';
+import { STAGE_AGENTS } from '../core/lib/agents.mjs';
+import { ensureStateRoot } from '../core/lib/paths.mjs';
+import { writeResult } from '../core/lib/state.mjs';
+import { validateStage } from '../core/lib/validate.mjs';
 
 ensureStateRoot();
 
@@ -47,22 +46,12 @@ try {
   process.exit(1);
 }
 
-// Every stage is validated. A stage that fell through to "ok" was a stage whose payload shape was
-// never checked, so six of the seven non-profile stages accepted anything at all.
-const VALIDATED_STAGES = new Set(['analysis', 'technical', 'community', 'conflicts', 'spotcheck', 'drift', 'profile']);
-
-if (!VALIDATED_STAGES.has(stage)) {
-  process.stderr.write(`unknown stage: ${stage}. Known: ${[...VALIDATED_STAGES].join(', ')}\n`);
+if (!Object.hasOwn(STAGE_AGENTS, stage)) {
+  process.stderr.write(`unknown stage: ${stage}. Known: ${Object.keys(STAGE_AGENTS).join(', ')}\n`);
   process.exit(2);
 }
 
-// enforceReads on: the write is the moment the read log still corresponds to this run.
-const result = stage === 'profile'
-  ? validateProfile(payload, { key, enforceReads: true })
-  : stage === 'analysis'
-    ? validateClaimFile(payload, { key })
-    : validateVerdictFile(payload, { stage });
-
+const result = validateStage(stage, payload, { key });
 if (!result.ok) {
   process.stderr.write(`rejected: ${stage} payload failed validation\n`);
   for (const e of result.errors) process.stderr.write(`  - ${e}\n`);
@@ -70,7 +59,4 @@ if (!result.ok) {
 }
 
 // Always into state, regardless of where the payload was read from.
-const target = `${repoStateDir(key)}/${stage}.json`;
-writeJson(target, payload);
-setRepoStage(key, stage, 'done');
-process.stderr.write(`ok ${stage} -> ${basename(target)}\n`);
+process.stderr.write(`ok ${stage} -> ${basename(writeResult(key, stage, payload))}\n`);

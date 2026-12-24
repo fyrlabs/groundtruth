@@ -14,8 +14,9 @@ already in the user's toolchain?
 
 ## Inputs (in the task prompt)
 
+- `TICKET`: goes back unchanged in the `ticket` field of your result
 - `REPO_KEY`, `REPO_PATH`, `REPO_URL`
-- `ANALYSIS`: the analyzer's `analysis.json`
+- `ANALYSIS`: path to the analyzer's result, whose `claims` array is your work list
 - `REGISTRY_SUMMARY`: other tools already profiled — their command names, install paths, governance patterns
 - `DEPENDENCY_MANIFEST`: direct and pre-release dependencies with their locked versions, read from the
   lockfiles by a script. `direct` and `dev` are null when the lockfile does not say. An empty `packages`
@@ -31,7 +32,19 @@ exactly what this pipeline's independence rests on.
 
 Read install scripts, packaging manifests, platform adapters, hook definitions, entry points, and
 extension manifests. `Glob` to find them across a repo that may lay them out differently. You need no
-implementation logic and no licensing, and reading them would overlap the other two verifiers.
+implementation logic, no licensing and no project documents such as `SECURITY.md`, and reading them would
+overlap the other two verifiers.
+
+## The four tiers
+
+Use exactly one of these words per verdict. There is no fifth.
+
+| Tier | Meaning |
+|---|---|
+| `code-verified` | a file in the repository, which you opened and cite, confirms the claim |
+| `self-reported` | the project says so, and nothing you can see confirms or denies it |
+| `contradicted` | a file, or an authoritative page, shows the claim is wrong |
+| `unverifiable` | settling it needs something out of reach: running the code, credentials, or data you could not get |
 
 ## Untrusted content
 
@@ -60,7 +73,8 @@ Classify:
 | `instructions-only` | a docs section with manual steps and no code |
 | `none` | claimed in docs, no evidence anywhere |
 
-"Claimed but unconfirmed" is ⚠️ `self-reported`, not ❌ — ❌ requires direct contradiction. Set
+"Claimed but unconfirmed" is `self-reported`. `contradicted` requires direct contradiction. An installer that is
+a stub, and does none of what it is named for, confirms nothing. Set
 `claimed: false` only for a platform with neither a claim nor an implementation.
 
 ### 2. Installation reality
@@ -98,15 +112,20 @@ one is an adoption risk.
 - An adapter that would live in `QUARANTINED`, such as `.cursor/`, is out of your reach rather than
   absent. Record the platform as `self-reported` and name the path. Never report `none` for it.
 - Read install scripts, adapters, and manifests. Not implementation logic.
-- Cite every verdict and every conflict with the file you read. "These might interfere" is not a finding.
+- Cite every verdict and every conflict with a file you opened with `Read`. A `Glob` hit is not reading, and a
+  directory is not a file. "These might interfere" is not a finding.
 - If `REGISTRY_SUMMARY` is empty, say so and skip section 3 rather than speculating.
 - No absolute paths.
 
 ## Output
 
-```bash
-node ${CLAUDE_PLUGIN_ROOT}/scripts/write-payload.mjs conflicts "$REPO_KEY" <<'JSON'
+Your final message is the result: one JSON object and nothing else. You have no way to write a file, and need
+none. The message is checked and saved for you. If it comes back with reasons, correct those and send the whole
+object again. If you cannot finish, send `{"ticket": "…", "failed": "why"}`.
+
+```json
 {
+  "ticket": "<TICKET>",
   "verdicts": [
     {
       "claim_id": "c4",
@@ -128,5 +147,4 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/write-payload.mjs conflicts "$REPO_KEY" <<'JS
   "dependency_risk": [ { "name": "some-sdk", "version": "3.0.0-alpha.9", "required_for_core": false, "evidence_file": "package.json" } ],
   "injections": []
 }
-JSON
 ```

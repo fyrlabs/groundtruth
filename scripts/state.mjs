@@ -6,8 +6,9 @@ import { join } from 'node:path';
 import { ensureStateRoot, paths } from '../core/lib/paths.mjs';
 import {
   emptyState, activeRunDir, loadState, saveState, startRun, nextStepFor, logError,
-  readJson, readManifest, readPayload, setRepoStage, repoProgress, writeJson,
+  readJson, readManifest, readPayload, setRepoStage, repoProgress, updateState, writeJson,
 } from '../core/lib/state.mjs';
+import { issueTicket } from '../core/lib/results.mjs';
 
 ensureStateRoot();
 
@@ -27,8 +28,6 @@ function writeManifest(key, record) {
   mkdirSync(dir, { recursive: true });
   writeJson(join(dir, 'manifest.json'), record);
 }
-
-
 
 const [cmd, ...rest] = process.argv.slice(2);
 const flag = (name) => {
@@ -99,6 +98,23 @@ switch (cmd) {
     const [key, stage, value] = rest;
     setRepoStage(key, stage, value || 'pending');
     process.stdout.write(`${key}/${stage}=${value || 'pending'}\n`);
+    break;
+  }
+
+  case 'ticket': {
+    // One per agent dispatch. It says which repository and stage the agent's result belongs to, so that nothing
+    // the agent reads can decide that.
+    const [key, ...stages] = rest;
+    if (!key || !stages.length) {
+      process.stderr.write('usage: state.mjs ticket <owner.repo> <stage>...   (or: ticket latest discovery|triage)\n');
+      process.exit(2);
+    }
+    try {
+      for (const stage of stages) process.stdout.write(`${stage} ${issueTicket(key, stage)}\n`);
+    } catch (error) {
+      process.stderr.write(`${error.message}\n`);
+      process.exit(1);
+    }
     break;
   }
 
@@ -185,9 +201,15 @@ switch (cmd) {
       process.stderr.write(`record-models: invalid JSON (${error.message})\n`);
       process.exit(1);
     }
-    const state = loadState();
-    state.models = { ...resolved, recorded_at: new Date().toISOString() };
-    saveState(state);
+    // Starting a run opens a fresh record, so models recorded before that were thrown away without a word.
+    if (['IDLE', 'COMPLETE'].includes(loadState().status)) {
+      process.stderr.write('record-models: no run in progress — run `state.mjs start` first, or the record is lost when it does\n');
+      process.exit(1);
+    }
+    updateState((state) => {
+      state.models = { ...resolved, recorded_at: new Date().toISOString() };
+      return state;
+    });
     process.stdout.write(`recorded models: ${Object.entries(resolved).map(([k, v]) => `${k}=${v}`).join(' ')}\n`);
     break;
   }
@@ -213,25 +235,6 @@ switch (cmd) {
     rmSync(paths.runsDir(), { recursive: true, force: true });
     rmSync(paths.reposDir(), { recursive: true, force: true });
     ensureStateRoot();
-
-function readProfile(key) {
-  try {
-    return JSON.parse(readFileSync(join(paths.reposDir(), key, 'profile.json'), 'utf8'));
-  } catch {
-    return null;
-  }
-}
-
-// The SHA a repo was analysed at. drift.mjs reads this; without it every repo is skipped and the
-// drift stage is a permanent no-op, which is how "never re-analysed unless the commit changed" was
-// silently unimplemented.
-function writeManifest(key, record) {
-  const dir = join(paths.reposDir(), key);
-  mkdirSync(dir, { recursive: true });
-  writeJson(join(dir, 'manifest.json'), record);
-}
-
-
     process.stdout.write('state cleared\n');
     break;
   }
@@ -241,6 +244,6 @@ function writeManifest(key, record) {
     // treating the usage message as success. Two orchestrator steps were silently dead because of
     // this exit code.
     process.stderr.write(`unknown subcommand: ${cmd}\n`);
-    process.stderr.write('usage: state.mjs <show|start|approve|fail|stage|payload|manifest|progress|registry|record-manifest|record-models|finish|reset>\n');
+    process.stderr.write('usage: state.mjs <show|start|approve|fail|stage|ticket|payload|manifest|progress|registry|record-manifest|record-models|finish|reset>\n');
     process.exit(2);
 }

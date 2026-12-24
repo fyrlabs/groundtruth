@@ -6,16 +6,16 @@
 // Runtime gate, not a CI check: nothing downstream may read an unvalidated payload.
 
 import { readFileSync, existsSync } from 'node:fs';
-import { dirname, basename } from 'node:path';
+import { basename } from 'node:path';
 import { ensureStateRoot, repoKey } from '../core/lib/paths.mjs';
-import { validateProfile, validateClaimFile } from '../core/lib/validate.mjs';
+import { validateProfile, validateStage } from '../core/lib/validate.mjs';
 
 ensureStateRoot();
 
 const args = process.argv.slice(2);
 const file = args[0];
 const keyIdx = args.indexOf('--key');
-const key = keyIdx !== -1 ? args[keyIdx + 1] : repoKey(args.find((a) => a.startsWith('https://')) || '') || process.env.GROUNDTRUTH_REPO_KEY;
+const key = keyIdx !== -1 ? args[keyIdx + 1] : repoKey(args.find((a) => a.startsWith('https://')) || '');
 
 if (!file || !existsSync(file)) {
   process.stderr.write('usage: validate-payload.mjs <file.json> [--key <owner.repo>]\n');
@@ -33,13 +33,9 @@ try {
 
 const stage = basename(file, '.json');
 const isProfile = stage === 'profile';
-const isClaims = stage === 'analysis';
 
-const result = isProfile
-  ? validateProfile(payload, { key })
-  : isClaims
-    ? validateClaimFile(payload, { key })
-    : { ok: true, errors: [] };
+// The four verifier stages used to fall through to "ok" here, so this gate passed anything they sent.
+const result = isProfile ? validateProfile(payload, { key }) : validateStage(stage, payload, { key });
 
 if (result.ok) {
   process.stderr.write(`ok ${stage}${isProfile ? ` (${result.computed.claims_total} claims, ${result.computed.uncovered} uncovered)` : ''}\n`);

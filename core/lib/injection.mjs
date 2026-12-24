@@ -78,9 +78,13 @@ export function scrub(text, { path = '' } = {}) {
     let hit = re.exec(text);
     if (!hit) continue;
     detections.push({ file: path, kind, snippet: hit[0].slice(0, 120) });
-    // hit.index, not hit[0].index: the latter is String.prototype.index, a *search method*, so it was
-    // undefined and every marker pointed at end-of-file.
-    out = out.replace(global, () => quarantine(kind, hit.index, text));
+    const before = out;
+    out = out.replace(global, (match, ...rest) => {
+      const at = rest.find((v) => typeof v === 'number');
+      // A span can cover a line break. Keeping the breaks keeps every later line at its own number, and an
+      // agent's citation is checked by line.
+      return quarantine(kind, at, before) + '\n'.repeat(match.split('\n').length - 1);
+    });
     // Re-check: replacing one span can expose another underneath it.
     hit = re.exec(out);
     if (hit) detections.push({ file: path, kind, snippet: hit[0].slice(0, 120) });

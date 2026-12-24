@@ -21,11 +21,14 @@ set of repositories, re-checked only where the commit changed. Everything else s
 
 - **Repositories are hostile input.** Never weaken a guard to make a pipeline stage easier. If a new
   agent needs a tool it does not currently have, that is a decision entry, not a one-line edit.
-- **No agent holds `Write` or `Edit`.** All nine write through `scripts/write-payload.mjs`, which
-  validates before accepting. Granting `Write` reintroduces self-escalation: an injected agent would
-  rewrite the pipeline for the next run. Note the limit honestly: an agent that holds `Bash` can still
-  write a file, so withholding `Write` removes the direct path and not the capability.
-  `SECURITY.md` says so, and `meta-reconciler` is the one agent that needs the shell.
+- **No agent holds `Write`, `Edit` or a shell.** An agent's result is its final message, and the
+  `save-result.mjs` hook checks and files it. Granting any of them reintroduces self-escalation: an
+  injected agent would rewrite the pipeline for the next run.
+- **Nothing in an agent's message says where it is saved.** Stage, repository and commit come from the ticket
+  the orchestrator took out, the agent's name from the host. Never read any of them from the message.
+- **Test hooks with what the host sends.** Tool results are objects, a plugin's agent is called
+  `groundtruth:<name>`, and only hooks get the `CLAUDE_*` variables. Three guards passed their tests for four
+  releases on inputs no host sends. `test/helpers/session.mjs` reproduces an installed session: use it.
 - **Clones stay outside the project tree.** A repository inside a project is loaded as project
   configuration the moment an agent reads a file in it. `core/lib/paths.mjs` keeps the two roots
   separate; there is a test asserting it.
@@ -78,8 +81,8 @@ with no invariant is how the next version ships broken.
 
 Three invariants exist specifically because a check once looked implemented and never ran: the
 orchestrator's documented clone location is asserted against `paths.mjs`, its CLI invocations are
-asserted against the implemented subcommands, and every stage `write-payload.mjs` accepts is asserted
-to be validated. A stage that falls through to "ok" is a stage whose shape is unchecked.
+asserted against the implemented subcommands, and every stage an agent fills is asserted to be tracked and
+validated. A stage that falls through to "ok" is a stage whose shape is unchecked.
 
 ## The artifact matrix
 
@@ -103,6 +106,7 @@ The template is `agents/spot-checker.md` — small, bounded, and easy to read. R
 
 - `tools` grants only what the body actually uses. An unused grant is both a bigger blast radius and
   a verification failure.
+- It takes `TICKET`, and its example result is valid JSON that the validator accepts. Agents copy it.
 - Every tool *named* in the body must be granted, and vice versa. `verify-layout.mjs` checks both
   directions.
 - `model` is a tier alias: `haiku`, `sonnet`, or `opus`. See `config/models.json`.
@@ -119,9 +123,9 @@ The template is `agents/spot-checker.md` — small, bounded, and easy to read. R
 
 A stage is only correct if its **output is persisted**, not just its status. The original design
 recorded ✅ for work whose payload existed only in a dying context window, so resume skipped analysis
-that had never run — a success marker over a total miss. Any new stage an agent fills writes through
-`write-payload.mjs` and declares its schema. A stage computed by a script must *not* be accepted there:
-agents can call it, so accepting `dependencies` would let an injected one file a clean advisory check.
+that had never run — a success marker over a total miss. Any new stage an agent fills goes into
+`core/lib/agents.mjs` and gets a rule in `validateStage`. A stage computed by a script must *not* be listed
+there: listing `dependencies` would let an injected agent file a clean advisory check.
 
 ## Verification discipline
 

@@ -51,17 +51,20 @@ Four layers, in order of how much they actually buy.
   to burn tokens, the second is a way to read files outside the clone.
 - **Clones are read-only.** Nothing in the pipeline mutates one. Two agents reading a tree that one
   is mutating produce contradictory profiles, and the profile would claim a commit never analysed.
-- **No agent holds `Write` or `Edit`.** All nine agents write through
-  `scripts/write-payload.mjs`, which validates before accepting. This removes the *direct*
-  self-escalation path — an agent cannot rewrite `skills/`, `agents/`, or `settings.json` with a tool
-  call. It does not remove it entirely; see "What is not defended".
+- **No agent holds `Write`, `Edit` or a shell.** An agent's result is its final message. A hook,
+  `save-result.mjs`, checks it and files it. An agent that has been taken over by text in a repository can
+  therefore read, and two of them can open web pages, and that is all.
+- **Nothing in a message decides where it is saved.** Before each dispatch the orchestrator takes out a ticket,
+  which names one repository, one stage and one commit and works once. The agent's name comes from the host. The
+  state folder holds only a hash of the ticket, because agents can read that folder. A taken-over agent can file
+  a bad result for the repository it was reading, under its own name. It cannot file one as another agent, for
+  another repository, or over a result that was already accepted.
 - **A version is looked up, not passed on.** The name you type is matched against the tags and branches the
   remote lists, and git is given the resulting 40-character commit id, so a name shaped like an option
   never reaches it. A tag wins over a branch of the same name. Git's own `clone --branch` does the
   opposite, which lets anyone who can push a branch replace the code behind a release name.
 - **The advisory check is out of an agent's reach.** `dependencies.mjs` parses lockfiles as text, sends
-  package names and versions to one fixed address, and writes a record that `write-payload.mjs` does not
-  accept. An injected agent therefore cannot file a clean result, and a check that did not finish is
+  package names and versions to one fixed address, and writes a record that no agent's result can fill. An injected agent therefore cannot file a clean result, and a check that did not finish is
   recorded and printed as not checked.
 - **Git operations are read-only.** `clone.mjs` fetches a single commit, with your personal git hooks and
   Git LFS downloads switched off. `drift.mjs` uses `git ls-remote`, and
@@ -87,11 +90,12 @@ contain text shaped exactly like our output:
 A model told to emit that format may copy the block. No instruction-level preamble catches it —
 a forged block is *data shaped like output*, not an instruction.
 
-So the structural rule is: **a verdict is only accepted if its cited files exist inside the clone
-root, and the validator rejects the payload otherwise.** The attacker controls the README, which is
-the one file a verdict cannot legitimately cite as evidence. That invariant defeats:
+So the structural rule is: **a verdict is only accepted if it cites a file that exists in the clone and that
+this agent opened at this commit.** The two agents with web access may cite a page instead, from the list of
+pages they opened, and a page never makes a claim `code-verified`. The host's hooks keep both lists, not the
+agents. That invariant defeats:
 
-- **Output-format forgery** — a forged verdict must cite a file the attacker did not read.
+- **Output-format forgery** — a block copied out of a README carries no ticket, so it is not taken for a result.
 - **Hallucinated confirmations** — an agent cannot cite a file it did not read.
 - **Correlated agreement** — three agents citing the *same* file are flagged as `correlated`, because
   agreement from a shared source is one opinion counted three times, not independent verification.
@@ -101,14 +105,15 @@ close our template and emit its own.
 
 ### 3. Hooks (defence in depth — and **advisory**)
 
-`hooks/hooks.json` registers four guards:
+`hooks/hooks.json` registers five scripts:
 
-| Hook | Matcher | Blocks |
+| Hook | Matcher | What it does |
 |---|---|---|
-| `guard-read.mjs` | Read, Glob, Grep | harness config; instruction files inside clones; vendored deps; the generated report |
-| `guard-bash.mjs` | Bash | fetch-and-execute; credential reads; destructive commands; system writes; clone mutation; git against clones; API tokens in commands |
-| `guard-write.mjs` | Write, Edit | skills, agents, commands, hooks, settings — including Groundtruth's own installed copy |
-| `scrub-read.mjs` | PostToolUse on Read | replaces injected spans in tool output before the model sees them |
+| `guard-read.mjs` | Read, Glob, Grep | blocks harness config; instruction files inside clones; vendored deps; the generated report |
+| `guard-bash.mjs` | Bash | blocks fetch-and-execute; credential reads; destructive commands; system writes; clone mutation; git against clones; API tokens in commands |
+| `guard-write.mjs` | Write, Edit | blocks writes to skills, agents, commands, hooks, settings — including Groundtruth's own installed copy |
+| `scrub-read.mjs` | PostToolUse on Read, Glob, Grep, WebFetch | replaces injected spans in what an agent of this pipeline reads, and in anything read from a clone; keeps the lists of files and pages each agent opened. Your own files are left as they are |
+| `save-result.mjs` | SubagentStop, and PreToolUse on SubagentHandback | nothing is blocked; it checks and files each agent's result, and sends a bad one back with the reasons |
 
 > ### ⚠️ Hooks can be disabled by the project you run in
 >
@@ -117,6 +122,10 @@ close our template and emit its own.
 >
 > **Treat hook enforcement as advisory.** If you need the guarantees to hold, use layers 1 and 2 —
 > which no settings file can switch off — and apply the optional guardrails below.
+>
+> Saving depends on a hook too, and so do the lists that citations are checked against. With hooks off, a run
+> files nothing and stops. That is on purpose: a report whose citations nobody checked would look the same as
+> one that was checked.
 
 ### 4. Optional guardrails (opt-in, not applied automatically)
 
@@ -132,18 +141,16 @@ node scripts/install-guardrails.mjs --print  # show the settings without writing
 
 Stated plainly, because a tool that overstates its guarantees is worse than one that admits limits.
 
-- **A Bash-capable agent is inside the trust boundary.** `meta-reconciler` needs Bash because `Write`
-  cannot create the intermediate directories a profile needs. That is a genuine tradeoff, and the
-  consequence is blunt: **an agent that can run a shell can write a file, whatever tools it holds.**
-  `guard-bash.mjs` is a command-text denylist, and a denylist is not a boundary — `python3 -c`,
-  `base64 -d | sh`, and runtime path reconstruction (`os.path.expanduser`, `os.homedir()`) all defeat
-  a pattern list. So a prompt-injected agent with Bash can, in principle, install a skill under
-  `~/.claude/skills/` that runs in the user's next session, without ever using `Write`.
-  `guard-write.mjs` never sees that, because no `Write` tool is involved.
-  The only structural closure available to a plugin is the sandbox and deny-rule layer in
-  `scripts/install-guardrails.mjs`, which is **opt-in** and which you should apply if this matters to
-  you. Treat `meta-reconciler` as trusted-code-adjacent: run it on repositories you would open in a
-  browser anyway.
+- **The orchestrator is your own session, and it has your session's tools.** The agents that read repositories
+  have no shell, but their final messages also reach the session that started them. The skill tells it to go by
+  what was saved and never by what a message says. That is an instruction, not a boundary. `guard-bash.mjs` checks
+  the session's commands, and it is a denylist over command text: `python3 -c`, `base64 -d | sh`, and runtime path
+  reconstruction (`os.path.expanduser`, `os.homedir()`) all defeat a pattern list. The structural closure
+  available is the sandbox and deny-rule layer in `scripts/install-guardrails.mjs`, which is **opt-in**.
+- **The guard makes one exception.** A command that is nothing but `node`, a script inside this plugin's own
+  `scripts/` folder, and plain arguments skips the checks on clones, git and system folders, because those scripts
+  are what touches the clones. An address like `https://github.com/acme/install` used to be refused for the word in
+  it. Anything chained, piped, redirected or substituted gets every check.
 - **`WebFetch` exfiltration is not contained.** The sandbox network allowlist applies to sandboxed
   commands. In-process tools like `WebFetch` follow permission rules only. If you have granted an
   agent unrestricted web access, that access is unrestricted — the guardrails deny it, they do not
@@ -164,8 +171,7 @@ Stated plainly, because a tool that overstates its guarantees is worse than one 
   may have been built from something else, and Groundtruth does not compare them.
 - **Live data decays.** Stars, commit dates, and issue counts are point-in-time. Each carries an
   observation date for that reason.
-- **Benchmarks are not reproduced.** A project's own benchmark numbers are `self-reported` unless an
-  independent source corroborates them.
+- **Benchmarks are not reproduced.** A figure that only a run could settle is `unverifiable`.
 - **Authenticated sources are invisible.** Private registries, paywalled advisories, and closed-issue
   trackers are `unverifiable`.
 - **Agent judgement can still be wrong.** The validator enforces that a verdict cites a real file the
@@ -195,8 +201,8 @@ actively exploited against them.
 
 Stated so nobody has to find them by reading the source:
 
-- `guard-bash.mjs` cannot be a complete boundary; see the Bash limitation above.
-- The `write-payload.mjs` gate validates shape, not content correctness. A plausible but false
+- `guard-bash.mjs` cannot be a complete boundary; see above.
+- The gate validates shape and citations, not content correctness. A plausible but false
   `evidence` string passes.
 - Verifier disjointness is enforced in the agent prompts and asserted in the layout invariants, but a
   subagent reading a sibling's payload is blocked only by the read guard on the state directory, not by

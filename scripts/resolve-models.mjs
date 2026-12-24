@@ -14,7 +14,7 @@
 //   node scripts/resolve-models.mjs --write    # write resolved IDs into agents/*.md
 //   node scripts/resolve-models.mjs --check    # fail if agents hold unresolved aliases
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -60,7 +60,9 @@ export function tierOfAgent() {
   );
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Real paths, because a plugin installed through a link or under a folder with a space in its name never matched
+// the plain comparison, and then this script did nothing and reported success.
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const table = resolutionTable();
   const byName = Object.fromEntries(Object.entries(config.tiers).flatMap(([tier, spec]) => spec.used_by.map((n) => [n, tier])));
 

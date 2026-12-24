@@ -27,6 +27,7 @@ npm test injection     # the hostile-repository suite
 npm test state
 npm test render
 npm test hooks
+npm test installed     # the pipeline as an installed plugin runs it
 ```
 
 Run `verify:layout` **before** committing anything that touches layout. It catches the class of bug
@@ -70,7 +71,7 @@ See AGENTS.md. The short version:
 - state the evidence surface **and what must not be read** — overlapping surfaces are what make
   verifier agreement meaningless
 - `omitClaudeMd: true`, always
-- no `Write` or `Edit`: payloads go through `scripts/write-payload.mjs`
+- no `Write`, `Edit` or shell: the final message is the result, and `scripts/save-result.mjs` files it
 - if it reads attacker-controlled content, include the untrusted-content preamble and say where
   detections get recorded
 - `model` is a tier alias, never a full ID
