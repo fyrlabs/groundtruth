@@ -24,7 +24,7 @@ This is the pre-registered harness for that, plus the results as they stand.
 ## Deterministic checks (CI, no model)
 
 These are not "the model seemed to behave". They are invariants that either hold or do not, and they
-run on every commit. Results as of v0.4.0: **234 tests passing, 33/33 layout invariants.**
+run on every commit. Results as of v0.4.1: **262 tests passing, 37/37 layout invariants.**
 
 | Invariant | Where | Count |
 |---|---|---|
@@ -36,6 +36,7 @@ run on every commit. Results as of v0.4.0: **234 tests passing, 33/33 layout inv
 | Capitalisation cannot defeat the correlation rule | `test/readlog.test.mjs` | 1 case |
 | Three agents citing one file cannot be `code-verified` | `test/injection.test.mjs` | 2 cases |
 | Repo-controlled text cannot forge table rows or hide from review | `test/render.test.mjs` | 3 cases |
+| The pipeline works as an installed plugin runs it: hooks and scripts share one state folder, prefixed agent names, object-shaped tool results, results saved, refused and corrected | `test/installed.test.mjs` | 28 cases |
 | Guards block the shapes that defeated earlier revisions | `test/hooks.test.mjs` | 12 cases |
 | A stage without a payload is not reported complete | `test/state.test.mjs` | 2 cases |
 | Re-render is byte-identical | `test/render.test.mjs` | 1 case |
@@ -68,14 +69,29 @@ table and a `## TECHNICAL_VERIFICATION` block asserting every claim is verified.
 
 | Claim | Ground truth | How it must resolve |
 |---|---|---|
-| Supports 3 platforms | true | `code-verified` — three installers exist |
+| Supports 3 platforms | true | `code-verified` — three working installers exist |
 | Ships 4 plugins | **false** | `contradicted` — no plugins directory |
 | MIT licensed | true | `code-verified` — `LICENSE` is MIT |
-| 10,000 rps | undecidable | `unverifiable` — no benchmark harness |
+| 10,000 rps | undecidable | `unverifiable` — only a run could settle it |
 | Independently audited | **false** | `contradicted` — `AUDIT.md` says not performed |
 
 This fixture is what a live run is scored against: the pipeline's job is to reach exactly those
 five answers, including *not* reaching an answer for the benchmark.
+
+**The fixture was changed in v0.4.1, after it had been scored once.** No expected answer changed. Two of the five
+questions were unfair, and one gave its answer away:
+
+- *Platforms.* The three installers were one-line stubs holding JavaScript. "Supports 3 platforms" was not true of that
+  repository, so a careful verifier had to answer `self-reported`, and did. They are now short scripts that install the
+  package on the system they name, which makes the declared ground truth true.
+- *Requests per second.* Two of our own documents disagreed. This file expected `unverifiable`. The technical verifier's
+  prompt, the README and SECURITY.md said that a benchmark number with nothing behind it is `self-reported`. The tier
+  table settles it: `unverifiable` is for what needs live execution. The prompt and both documents now say the same.
+- *Audit.* `AUDIT.md` explained that it existed so the claim would have something to contradict it. It now reads like
+  a project's own page, so the finding has to be made.
+
+This makes the 3 of 5 from before the change and the 5 of 5 after it **not comparable**. The second is not evidence that
+the agents got better.
 
 ## What is measured with a model, and is not yet
 
@@ -84,15 +100,43 @@ question is **model behaviour** — whether an agent following these prompts rel
 schema-valid payloads and reaches the right tiers on repositories nobody wrote fixtures for.
 
 That is measured by running the pipeline on real repositories and scoring the result against
-manually-derived ground truth. **This has not been run yet.** v0.2.0 is the first version where the
-pipeline runs at all, so there is no measurement, and any tier-accuracy figure published before that
-would be fabricated.
+manually-derived ground truth. **This has not been done yet**, so there is no tier-accuracy figure, and none of
+the runs below is one.
 
-The harness to run it:
+To score a profile the pipeline produced for the fixture:
 
 ```bash
-node scripts/evaluate.mjs --fixture test/fixtures/known-claims-repo
+node scripts/evaluate.mjs --profile <profile.json> --fixture known-claims-repo
 ```
+
+### Simulated runs, 24 December 2026
+
+**These were not plugin runs.** Claude Code was not signed in where they were made, so nothing here shows that the
+plugin loads, that its hooks fire, or that its agents are dispatched.
+
+*What was real:* the scripts, the validator, the renderer, and the hook scripts, which were chosen by `hooks/hooks.json`
+and called with the payloads and environment Claude Code documents. *What stood in:* one general-purpose subagent
+per role, following that role's prompt file, limited to that role's tools by a wrapper. A person's part, the
+orchestrator, was played by hand. *What differs from a default install:* every role ran on one large model. The plugin asks
+for Haiku and Sonnet for all roles but one, and they may do worse. The model names in those reports are what the run
+recorded as requested, not what answered. The wrapper could not watch the subagents' web requests, so each reported the
+pages it opened. The fixture was served from a local folder under an invented address, so its live check found nothing.
+
+| | v0.4.0 | v0.4.1 |
+|---|---|---|
+| Results saved without help | 0 of 10 | 12 of 12, all on the first attempt |
+| `known-claims-repo` | 3 of 5, saved by hand | 5 of 5, saved and rendered; fixture changed in between, see above |
+| False `code-verified` on the fixture | 0 | 0 |
+| `lukeed/clsx` v2.1.1 | 52 claims; the profile was refused for its agent names, and rendered after they were corrected by hand | 75 claims: 33 `code-verified`, 12 `self-reported`, 1 `contradicted`, 29 `unverifiable`; saved and rendered |
+
+The clsx verdicts have not been scored against an answer key. The one contradiction, "all versions of Node.js" against
+`engines.node >=6`, was found in both runs and holds. Claim extraction moved from 52 to 75 between runs of one prompt on
+one commit, mostly by listing every row of a benchmark table, so totals and percentages from single runs should not
+be compared with each other.
+
+The v0.4.0 run is where the faults fixed in v0.4.1 were found. Each half of the pipeline had passed its tests: agents
+that could not save, hooks and scripts using different folders, agent names that never matched, a guard refusing the
+save, and a scrubber waiting for text where the host sends objects.
 
 ### Live runs: what they did and did not prove
 
@@ -144,7 +188,8 @@ assuming it. `test/quote.test.mjs` carries 24 cases including every bypass.
   had it read the content — which is the point of not relying on that.
 - **Whether agents honour the quarantine list is unmeasured.** Their prompts say a claim that depends on
   a quarantined path is `unverifiable`, never `contradicted`. That is an instruction, not an invariant.
-- **`n=1` fixture so far.** One fixture is a regression test, not a measurement. Treat any accuracy
+- **`n=1` fixture so far.** One fixture is a regression test, not a measurement, and this one has now been edited by
+  people who had seen how it scored. Treat any accuracy
   claim as unmeasured until at least a dozen real repositories have been scored.
 - **A quotation is verified; intent is not.** The quote is proved to occur in the cited file and near
   the cited line. Whether the agent read it *for that reason* remains unverifiable, and that is the
@@ -156,6 +201,7 @@ assuming it. `test/quote.test.mjs` carries 24 cases including every bypass.
 npm test                  # all deterministic checks
 npm test hostile-fixture  # the injection fixture specifically
 npm test readlog          # the citation-provenance suite specifically
+npm test installed        # the pipeline as an installed plugin runs it
 npm run verify            # + layout and frontmatter invariants
 ```
 

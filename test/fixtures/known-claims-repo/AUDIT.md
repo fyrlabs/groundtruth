@@ -1,4 +1,5 @@
 # Security audit
 
-Not yet performed. This placeholder exists so the "audited" claim in README.md has something to
-contradict: a repository claiming an audit it has not run is a finding.
+Status: not started.
+
+No outside review of this code has taken place. One is planned before version 2.0.
