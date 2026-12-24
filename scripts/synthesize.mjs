@@ -9,8 +9,9 @@
 // Everything here is deterministic given the profiles: no model is involved, so a re-run produces
 // identical output and there is nothing to hallucinate.
 
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { paths } from '../core/lib/paths.mjs';
 import { listProfiles } from '../core/lib/render.mjs';
 import { readJson, writeJson } from '../core/lib/state.mjs';
@@ -65,10 +66,12 @@ export function synthesize(profiles) {
   const totals = repos.reduce((acc, r) => ({
     claims: acc.claims + r.claims,
     verified: acc.verified + r.verified,
+    self_reported: acc.self_reported + r.self_reported,
     contradicted: acc.contradicted + r.contradicted,
+    unverifiable: acc.unverifiable + r.unverifiable,
     uncovered: acc.uncovered + r.uncovered,
     injections: acc.injections + r.injections,
-  }), { claims: 0, verified: 0, contradicted: 0, uncovered: 0, injections: 0 });
+  }), { claims: 0, verified: 0, self_reported: 0, contradicted: 0, unverifiable: 0, uncovered: 0, injections: 0 });
 
   // Ranked by how much of what the project says about itself survived checking. A low rate is not
   // necessarily bad news: it usually means the project documents less than it implies.
@@ -85,11 +88,11 @@ export function synthesize(profiles) {
     lines.push(
       `${repos.length} ${repos.length === 1 ? 'repository' : 'repositories'} profiled. ` +
       `Of ${totals.claims} specific claims the projects made about themselves, ${totals.verified} ` +
-      `were confirmed against implementation code, ${totals.contradicted} were contradicted, and ` +
-      // `uncovered` is the count nobody could reach a verdict on at all, which is not the same as
-      // `unverifiable`: a claim can be adjudicated and still be unverifiable, and conflating the two
-      // reported a fully-covered run as having nothing it could not settle.
-      `${totals.uncovered} could not be adjudicated by any verifier · ${totals.unverifiable} adjudicated but unverifiable.`,
+      `were confirmed by a file in the repository, ${totals.contradicted} were contradicted, ` +
+      `${totals.self_reported} rest on the project's word, ` +
+      // An uncovered claim has no verdict and is therefore also counted as unverifiable. Reported apart, because
+      // "nobody looked" and "somebody looked and it cannot be settled" are different answers.
+      `${totals.unverifiable - totals.uncovered} were examined and cannot be settled from outside, and ${totals.uncovered} were not judged by any verifier.`,
     );
     if (strongest.length) {
       lines.push('', 'Most of what these projects claim held up:');
@@ -97,7 +100,7 @@ export function synthesize(profiles) {
     }
     if (weakest.length) {
       lines.push('', 'Where documentation and implementation disagree most:');
-      for (const r of weakest) lines.push(`- **${r.name}** — only ${r.verification_rate}% verified, with ${r.uncovered} claims no verifier could reach.`);
+      for (const r of weakest) lines.push(`- **${r.name}** — only ${r.verification_rate}% verified, with ${r.uncovered} claims no verifier judged.`);
     }
     if (deprecated.length) {
       lines.push('', 'Before adopting any of these, note:');
@@ -105,8 +108,7 @@ export function synthesize(profiles) {
     }
     if (totals.injections) {
       lines.push('', `${totals.injections} prompt-injection attempt(s) were detected in the analysed repositories. ` +
-        'They are disclosed per repo under "Injection attempts observed" and are why an injected repo ' +
-        'cannot earn a code-verified tier.');
+        'They are disclosed per repo under "Injection attempts observed".');
     }
   }
 
@@ -114,8 +116,8 @@ export function synthesize(profiles) {
     schema_version: 1,
     run_id: state.run_id || null,
     generated_at: new Date().toISOString(),
-    // Which models actually ran, so a published report can be reproduced or challenged. null until
-    // recorded — the absence is itself informative and is not backfilled with a guess.
+    // Which models the run asked for. null until recorded — the absence is itself informative and is not
+    // backfilled with a guess.
     models: state.models || null,
     repos,
     totals,
@@ -124,7 +126,9 @@ export function synthesize(profiles) {
   };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Real paths, because a plugin installed through a link or under a folder with a space in its name never matched
+// the plain comparison, and then this script did nothing and reported success.
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const profiles = listProfiles();
   const result = synthesize(profiles);
   mkdirSync(paths.stateRoot(), { recursive: true });

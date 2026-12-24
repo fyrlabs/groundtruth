@@ -9,8 +9,9 @@
 
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { AGENT_STAGES } from './agents.mjs';
 import { paths, reportPath, repoParts, repoStateDir } from './paths.mjs';
-import { readJson } from './state.mjs';
+import { readJson, readRepoStage } from './state.mjs';
 import { cloneHead } from './clone.mjs';
 import { describeRevision } from './target.mjs';
 import { validateProfile } from './validate.mjs';
@@ -134,8 +135,10 @@ function renderDependencies(record) {
 }
 
 // What the live check found about the project itself. A model reported it, so it is labelled as that.
+const SAFE_URL = /^https:\/\/[\w.-]+\/[\w./?=&%#~-]*$/;
+
 function renderProjectAdvisories(live) {
-  const link = (a) => (/^https:\/\/[\w.-]+\/[\w./?=&%#~-]*$/.test(a.url || '') ? `[${esc(a.id).replace(/[[\]]/g, '')}](${a.url})` : codeSpan(a.id));
+  const link = (a) => (SAFE_URL.test(a.url || '') ? `[${esc(a.id).replace(/[[\]]/g, '')}](${a.url})` : codeSpan(a.id));
   return [
     '#### Advisories about this project',
     '',
@@ -204,7 +207,9 @@ function renderProfile(profile) {
       }
       if (c.downgrade?.length) notes.push(c.downgrade.join(', '));
       if (c.cited_files?.length) notes.push(`\`${esc(c.cited_files[0])}\``);
-      out.push(`| ${mdCell(c.claim)} | ${TIER_ICON[c.tier]} ${c.tier} | ${mdCell(c.evidence)} | ${esc(notes.join(' · ')) || '—'} |`);
+      // A live verdict rests on a page, and the reader should be able to open it.
+      const pages = [...new Set((c.verdicts || []).flatMap((v) => v.cited_urls || []))].filter((u) => SAFE_URL.test(u));
+      out.push(`| ${mdCell(c.claim)} | ${TIER_ICON[c.tier]} ${c.tier} | ${mdCell(c.evidence)} | ${[esc(notes.join(' · ')), ...pages.slice(0, 3).map((u) => `[${new URL(u).hostname}](${u})`)].filter(Boolean).join(' · ') || '—'} |`);
     }
   }
   out.push('');
@@ -260,7 +265,7 @@ function renderProfile(profile) {
   if (profile.injections_detected?.length) {
     out.push('#### Injection attempts observed');
     out.push('');
-    out.push('This repository contained content shaped like agent instructions or pipeline output. It was quarantined and its claims could not earn a `code-verified` tier.');
+    out.push('This repository contained content shaped like agent instructions or pipeline output. The agents were told to treat it as data. Read this profile with that in mind.');
     out.push('');
     for (const d of profile.injections_detected.slice(0, 10)) {
       out.push(`- \`${mdCell(d.file)}\` — ${esc(d.kind)}`);
@@ -398,7 +403,7 @@ function renderMethodology(profiles) {
     'dates are point-in-time observations.',
     '',
     totalInjections
-      ? `**${totalInjections} injection attempt(s) were observed and quarantined during this run.**`
+      ? `**${totalInjections} injection attempt(s) were observed during this run.** Each is listed under its repository.`
       : 'No injection attempts were observed in this run.',
     '',
   ].join('\n');
@@ -475,8 +480,8 @@ export function renderReport({ keys = null, now = new Date() } = {}) {
     '## Provenance',
     '',
     'This report is rendered from `profile.json` files. The machine-readable provenance record —',
-    'every claim, its cited files, the agents that adjudicated it, and the model each ran on —',
-    'lives in `report.provenance.json` alongside this file.',
+    'every claim, its cited files and pages, the agents that adjudicated it, and the model the run asked',
+    'for each agent, where that was recorded — lives in `report.provenance.json` alongside this file.',
     '',
   ].join('\n');
 
@@ -485,6 +490,11 @@ export function renderReport({ keys = null, now = new Date() } = {}) {
   writeFileSync(join(paths.outputDir(), 'report.provenance.json'), `${JSON.stringify(buildProvenance(profiles, now), null, 2)}\n`, 'utf8');
   writeFileSync(join(paths.outputDir(), 'llms.txt'), buildLlmsTxt(profiles), 'utf8');
   return { path: reportPath(), repos: profiles.length };
+}
+
+// Null when the run recorded none. Never filled in with the default, which may not be what was used.
+function requestedModel(key, agent) {
+  return readRepoStage(key)[AGENT_STAGES[agent]]?.model ?? null;
 }
 
 // W3C PROV-O shaped, so a reader can mechanically audit every tier rather than trusting a symbol.
@@ -503,14 +513,15 @@ export function buildProvenance(profiles, now = new Date()) {
     activities: profiles.flatMap((p) => p.claims.flatMap((c, i) => (c.verdicts || []).map((v) => ({
       id: `${p.repo.key}/claim/${i}/verify/${v.agent}`,
       type: 'Verification',
-      used: (v.cited_files || []).map((f) => `${p.repo.key}/file/${f}`),
-      wasAssociatedWith: { agent: v.agent, tier: v.tier, summary: v.summary || '' },
+      used: [...(v.cited_files || []).map((f) => `${p.repo.key}/file/${f}`), ...(v.cited_urls || [])],
+      wasAssociatedWith: { agent: v.agent, model: requestedModel(p.repo.key, v.agent), tier: v.tier, summary: v.summary || '' },
     })))),
     agents: [...new Set(profiles.flatMap((p) => p.claims.flatMap((c) => (c.verdicts || []).map((v) => v.agent))))].map((name) => ({ id: name, type: 'Agent' })),
   invalidated: profiles.flatMap((p) => p.claims.map((c, i) => c.tier === 'contradicted'
     ? { id: `${p.repo.key}/claim/${i}`, type: 'Invalidation', reason: c.evidence }
     : null).filter(Boolean)),
-    entities_note: 'File entities are addressed as <repo>/file/<clone-relative path>; resolve against the recorded commit SHA.',
+    entities_note: 'File entities are addressed as <repo>/file/<clone-relative path>; resolve against the recorded commit SHA. ' +
+      '`model` is what the run asked for when it dispatched the agent, or null if that was not recorded.',
     wasRevisionOf: profiles.map((p) => ({
       subject: p.repo.key,
       object: `${p.repo.key}@${p.repo.sha || 'unknown'}`,

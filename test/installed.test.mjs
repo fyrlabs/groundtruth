@@ -92,6 +92,9 @@ export default ({ test, assert }) => {
       const report = readFileSync(join(s.state, 'output/groundtruth-report.md'), 'utf8');
       assert.match(report, /Run npm install/);
       assert.match(report, /\*\*1 uncovered\*\*/, 'a claim nobody could judge is not counted');
+      const [total, ...parts] = [...(/Of .*? by any verifier/.exec(report)?.[0] ?? '').matchAll(/\d+/g)].map(Number);
+      assert.equal(parts.reduce((a, b) => a + b, 0), total, 'the summary leaves claims out');
+      assert.ok(!/undefined/.test(report), `the report prints "undefined": ${/.*undefined.*/.exec(report)?.[0]}`);
     });
   });
 
@@ -404,6 +407,23 @@ export default ({ test, assert }) => {
 
   // --- what a report says about its own run ---------------------------------------------------
 
+  test('the report’s record names the model each agent was asked to run on', () => {
+    withSession(FILES, (s) => {
+      s.script('state.mjs', 'record-models', '{"fast":"haiku","medium":"sonnet","strong":"opus"}');
+      const sha = analysed(s);
+      s.agent('meta-reconciler', 'a3').stop(send(s.ticket('profile'), profile(sha, [
+        claim(0, 'code-verified', [{ agent: 'community-verifier', tier: 'code-verified', cited_files: ['LICENSE'], summary: 's' }]),
+      ])));
+      // A later run on another model must not rewrite what this one used.
+      s.script('state.mjs', 'finish');
+      s.script('state.mjs', 'start', '--targets', 'x');
+      s.script('state.mjs', 'record-models', '{"medium":"other"}');
+      assert.equal(s.script('render.mjs', KEY).status, 0);
+      const { activities } = JSON.parse(readFileSync(join(s.state, 'output/report.provenance.json'), 'utf8'));
+      assert.equal(activities[0].wasAssociatedWith.model, 'sonnet');
+    });
+  });
+
   test('models recorded before a run starts are refused, not silently dropped', () => {
     withSession(FILES, (s) => {
       s.script('state.mjs', 'finish');
@@ -419,6 +439,22 @@ export default ({ test, assert }) => {
       const { stdout } = s.script('state.mjs', 'show');
       assert.ok(!/next: +Complete/.test(stdout), stdout);
       assert.match(stdout, /state\.mjs approve/);
+    });
+  });
+
+  test('a live verdict’s page is linked in the report', () => {
+    withSession(FILES, (s) => {
+      const sha = analysed(s);
+      const page = 'https://example.com/acme/users';
+      const agent = s.agent('spot-checker', 'w1');
+      agent.fetch(page);
+      agent.stop(send(s.ticket('spotcheck'), { observed_at: '2026-12-24', verdicts: [verdict('c2', 'contradicted', [], { cited_urls: [page] })] }));
+      s.agent('meta-reconciler', 'a3').stop(send(s.ticket('profile'), profile(sha, [
+        claim(1, 'contradicted', [{ agent: 'spot-checker', tier: 'contradicted', cited_files: [], cited_urls: [page], summary: 's' }]),
+      ])));
+      const rendered = s.script('render.mjs', KEY);
+      assert.equal(rendered.status, 0, rendered.stderr);
+      assert.ok(readFileSync(join(s.state, 'output/groundtruth-report.md'), 'utf8').includes(`[example.com](${page})`));
     });
   });
 

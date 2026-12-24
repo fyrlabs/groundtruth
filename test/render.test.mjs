@@ -104,7 +104,8 @@ export default ({ test, assert }) => {
     const md = renderProfile(p);
     assert.match(md, /Injection attempts observed/);
     assert.match(md, /AGENTS\.md/);
-    assert.match(md, /could not earn a `code-verified` tier/, 'the consequence of an injection should be stated');
+    // It used to say the repo was quarantined and barred from code-verified. Neither is what the code does.
+    assert.ok(!/quarantined|could not earn/.test(md), 'the report claims a consequence that does not exist');
   });
 
   test('rendering is pure — identical input yields identical bytes', () => {
