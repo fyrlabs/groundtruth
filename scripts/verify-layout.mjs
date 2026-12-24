@@ -552,6 +552,20 @@ check('every agent that judges claims is told what was quarantined', () => {
   return `${judges.length} agents`;
 });
 
+check('the orchestrator accepts a version and passes on what the clone step recorded', () => {
+  // The analyzer and reconciler had a REPO_REF input that nothing supplied, so a model filled in the
+  // version and the commit by itself.
+  const skill = readFileSync(join(ROOT, 'skills/analyze/SKILL.md'), 'utf8');
+  if (!/github\.com\/owner\/repo@/.test(skill)) throw new Error('SKILL.md does not document owner/repo@version');
+  for (const agent of ['analyzer', 'meta-reconciler']) {
+    const body = readFileSync(join(ROOT, 'agents', `${agent}.md`), 'utf8');
+    for (const input of ['REPO_REF', 'REPO_SHA']) {
+      if (body.includes(input) && !skill.includes(`\`${input}\``)) throw new Error(`agents/${agent}.md takes ${input} and SKILL.md never supplies it`);
+    }
+  }
+  return 'REPO_REF and REPO_SHA supplied from the manifest';
+});
+
 check('the orchestrator reads its arguments', () => {
   const file = join(ROOT, 'skills', 'analyze', 'SKILL.md');
   if (!existsSync(file)) throw new Error('skills/analyze/SKILL.md missing');
@@ -643,7 +657,7 @@ check('claude plugin validate passes', () => {
 });
 
 check('core modules import cleanly', async () => {
-  const mods = ['paths', 'state', 'validate', 'clone', 'version', 'injection', 'render'];
+  const mods = ['paths', 'state', 'validate', 'clone', 'target', 'version', 'injection', 'render'];
   for (const m of mods) {
     const mod = await import(join(ROOT, 'core', 'lib', `${m}.mjs`));
     if (!mod || typeof mod !== 'object') throw new Error(`core/lib/${m}.mjs did not export anything`);

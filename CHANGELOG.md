@@ -5,6 +5,29 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] — 2026-12-24
+
+You can check the version you would install, and the report says which one it looked at.
+
+### Added
+
+- **`owner/repo@version`.** `/groundtruth:analyze https://github.com/owner/repo@v1.2.3` analyses that tag. A branch or a full commit id works the same way, and so does the address of a GitHub release, tag or commit page. Without a version, the newest commit on the default branch is analysed, as before.
+- **The report says which version was analysed**, and says so plainly when the commit is not a tagged release. Two commits can carry the same version number in their manifest, so that number alone reads as "the release was checked" when it was not.
+- **A warning when a tag moves or disappears** after it was analysed. A release that changes after publication is a finding about the project.
+- **`clone.mjs --restore <owner.repo>`** puts a clone back at the commit its results describe. Clones are shared between projects, so one project can move another's. Rendering now stops and names this command instead of reporting that every quotation is missing.
+
+### Changed
+
+- **The commit and version in the report, `llms.txt` and the provenance record come from the clone step.** They were typed in by a model. The validator now rejects a profile whose commit is not the one that was cloned.
+- **A clone is no longer refused because another version of the repository was.** A refusal is remembered for the commit it was about.
+- **Clones fetch one commit by its id.** Your personal git hooks do not run on it, and Git LFS files are not downloaded.
+- **The clone step prints which version it fetched** instead of the version number in the project's manifest.
+
+### Security
+
+- **A branch cannot stand in for a release.** When a tag and a branch share a name, the tag is used and the output says so. Git's own `clone --branch` picks the branch.
+- **A version name never becomes a git argument.** It is compared with the names the remote lists, and git is given the commit id.
+
 ## [0.2.2] — 2026-12-24
 
 The registry is meant to re-check a repository when its code changes. It did not. This release makes repeat visits work, and adds the tests that would have caught it.

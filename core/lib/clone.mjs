@@ -14,7 +14,8 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
-import { cloneRootProblem, paths, repoDir, repoKey, stateRoot } from './paths.mjs';
+import { cloneRootProblem, paths, repoDir, stateRoot } from './paths.mjs';
+import { parseTarget, resolveRef } from './target.mjs';
 
 export const CAPS = {
   maxFiles: 40000,
@@ -58,7 +59,8 @@ function git(args, cwd) {
     // The default is 1 MiB, which a repository with enough branches and tags overruns in ls-remote.
     maxBuffer: 64 * 1024 * 1024,
     // A private or misspelled repository makes git ask for a username on the terminal and wait there.
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    // Git LFS would otherwise fetch large files from a server the repository itself can name.
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_LFS_SKIP_SMUDGE: '1' },
   });
 }
 
@@ -219,16 +221,15 @@ export function quarantineControls(root, key, findings) {
   return moved;
 }
 
-// What the manifest says quarantine removed from this exact commit. Without a manifest, or with one
-// written for another commit, nothing is excused: an unknown allowance would let a damaged tree hide
-// behind a missing record. The clone cache is shared between projects and state is not, so both cases
-// are ordinary.
-function recordedQuarantine(key, sha) {
+// What the clone step last recorded for a repository. A quarantine list is believed only for the exact
+// commit it was written for: without a manifest, or with one for another commit, nothing is excused,
+// because an unknown allowance would let a damaged tree hide behind a missing record. The clone cache is
+// shared between projects and state is not, so both cases are ordinary.
+function readClone(key) {
   try {
-    const manifest = JSON.parse(readFileSync(join(paths.reposDir(), key, 'manifest.json'), 'utf8'));
-    return manifest.sha === sha && Array.isArray(manifest.quarantined) ? manifest.quarantined : [];
+    return JSON.parse(readFileSync(join(paths.reposDir(), key, 'manifest.json'), 'utf8'));
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -251,9 +252,42 @@ export function missingTrackedFiles(root, quarantinedPaths = []) {
   return deleted.filter((file) => !explained(file)).length;
 }
 
-export function cloneRepo(url, { force = false } = {}) {
-  const key = repoKey(url);
-  if (!key) return { key: null, ok: false, reason: `not a GitHub repo URL: ${url}` };
+// An existing clone that can stand for what was asked, or null when a fresh one is needed. Reuse
+// without asking the remote handed back the old commit for ever, so re-analysing a repository because
+// it had changed read the code from before the change. Offline (`want` is undefined) the old clone is
+// better than none, but only if it was made for the same request, and the caller says nobody checked.
+function reuseClone(key, root, want, ref) {
+  if (!existsSync(join(root, '.git'))) return null;
+  const sha = cloneHead(key);
+  const record = readClone(key);
+  const pinned = ref && sha === String(ref).toLowerCase();
+  const sameRequest = !record || record.sha !== sha ? !ref : (record.requested ?? null) === (ref ?? null);
+  const replace = (why) => {
+    process.stderr.write(`re-clone     ${key} ${why}\n`);
+    return null;
+  };
+
+  if (!sha || inspectTree(root).findings.length) return want ? replace('the existing clone is not usable') : null;
+  if (!want && !sameRequest && !pinned) return null;
+  if (want && want.sha !== sha) return replace(`${sha.slice(0, 12)} -> ${want.sha.slice(0, 12)} the repository has moved, or another version was asked for`);
+
+  // A resolvable HEAD is not evidence of an intact working tree.
+  const quarantined = record?.sha === sha && Array.isArray(record.quarantined) ? record.quarantined : [];
+  const missing = missingTrackedFiles(root, quarantined.map((q) => q.path));
+  if (missing > 0) return want ? replace(`sha=${sha.slice(0, 12)} ${missing} tracked file(s) missing from the working tree`) : null;
+
+  // The quarantine record travels with the reuse. Returning an empty list here made the caller overwrite
+  // the manifest with "nothing quarantined", so the second visit to a repo lost the disclosure.
+  return { sha, revision: want || null, files: undefined, bytes: undefined, quarantined };
+}
+
+// `input` is an address, with or without a version (see target.mjs). `commit` pins an exact commit for a
+// repository already on record, which is how a clone that has moved is put back.
+export function cloneRepo(input, { force = false, commit = null } = {}) {
+  const target = parseTarget(input);
+  if (!target) return { key: null, ok: false, reason: `not a GitHub repo URL, or not a usable version name: ${input}` };
+  const { key, url } = target;
+  const ref = commit || target.ref;
 
   const misplaced = cloneRootProblem();
   if (misplaced) return { key, ok: false, reason: misplaced };
@@ -263,76 +297,67 @@ export function cloneRepo(url, { force = false } = {}) {
   // A refusal marker survives a failed attempt, so a retry reports the real reason instead of
   // letting git fail on a non-empty destination directory and hiding the cause.
   const markerPath = refusalMarkerPath(key);
-  if (!force && existsSync(markerPath)) {
+  let marker = null;
+  if (force) {
+    rmSync(markerPath, { force: true });
+  } else if (existsSync(markerPath)) {
     try {
-      const marker = JSON.parse(readFileSync(markerPath, 'utf8'));
-      return { key, ok: false, root, reason: marker.reason, findings: marker.findings || [], repeated: true };
+      marker = JSON.parse(readFileSync(markerPath, 'utf8'));
     } catch {
       // An unreadable marker is treated as absent rather than fatal. It used to throw, so a stray
       // file of the same name crashed the clone stage on every revisit.
     }
   }
+  const refusedBefore = () => ({ key, ok: false, root, reason: marker.reason, findings: marker.findings || [], repeated: true });
+  if (marker && !marker.sha) return refusedBefore();
 
-  // Clean up whenever either signal is present, and let --force decide. Keying cleanup off .git alone
-  // made --force unable to recover from a caps refusal, which is the one case that writes a marker.
-  if (force && (existsSync(markerPath) || existsSync(join(root, '.git')))) {
-    rmSync(root, { recursive: true, force: true });
-    rmSync(markerPath, { force: true });
-  }
-
-  // Reuse an existing clean clone, but only while it is still the newest commit. Reuse without asking
-  // the remote handed back the old commit for ever, so re-analysing a repository because it had changed
-  // read the code from before the change. Offline, the old clone is still better than none, and the
-  // caller is told that nobody checked.
-  if (!force && existsSync(join(root, '.git'))) {
-    const { findings } = inspectTree(root);
-    if (!findings.length) {
-      try {
-        const sha = git(['rev-parse', 'HEAD'], root).trim();
-        // A resolvable HEAD is not evidence of an intact working tree.
-        let remote = null;
-        try {
-          remote = remoteHead(url).sha;
-        } catch { /* unreachable: reported as unchecked below */ }
-        const quarantined = recordedQuarantine(key, sha);
-        const missing = missingTrackedFiles(root, quarantined.map((q) => q.path));
-        if (remote && remote !== sha) {
-          process.stderr.write(`re-clone     ${key} ${sha.slice(0, 12)} -> ${remote.slice(0, 12)} the repository has moved\n`);
-          rmSync(root, { recursive: true, force: true });
-        } else if (missing > 0) {
-          process.stderr.write(`re-clone     ${key} sha=${sha.slice(0, 12)} ${missing} tracked file(s) missing from the working tree\n`);
-          rmSync(root, { recursive: true, force: true });
-        } else {
-          // The record travels with the reuse. Returning an empty list here made the caller overwrite the
-          // manifest with "nothing quarantined", so the second visit to a repo lost the disclosure.
-          return { key, ok: true, root, sha, reused: true, unchecked: !remote, files: undefined, bytes: undefined, quarantined };
-        }
-      } catch {
-        rmSync(root, { recursive: true, force: true });
-      }
-    } else {
-      rmSync(root, { recursive: true, force: true });
-    }
-  }
-
-  // Anything already sitting at the target that is not a usable clone is debris: git clone refuses a
-  // non-empty destination, so leaving it in place turns a recoverable state into a permanent refusal.
-  // Found live after an interrupted clone left a .git-less directory — every later run failed with
-  // "destination path already exists and is not an empty directory" and nothing in the pipeline could
-  // clear it. Clones are derived from a URL and are safe to discard.
-  if (existsSync(root)) rmSync(root, { recursive: true, force: true });
-
-  mkdirSync(root, { recursive: true });
+  let refs = null;
+  let unreachable = null;
   try {
-    git(['clone', '--depth', '1', '--no-tags', '--single-branch', '--no-recurse-submodules', url, root], paths.sourcesDir());
+    refs = remoteRefs(url);
   } catch (error) {
+    unreachable = String(error.stderr || error.message).trim();
+  }
+
+  let want;
+  if (refs) {
+    try {
+      want = resolveRef(refs, ref);
+    } catch (error) {
+      return { key, ok: false, reason: error.message };
+    }
+    // One release being too large says nothing about another.
+    if (marker?.sha === want.sha) return refusedBefore();
+  }
+
+  const reused = force ? null : reuseClone(key, root, want, ref);
+  if (reused) return { key, ok: true, root, url, ref, reused: true, unchecked: !refs, ...reused };
+
+  if (!want) return { key, ok: false, reason: `could not reach the repository: ${unreachable}` };
+
+  // Fetched beside the clones and moved into place only once it is whole. Clearing the old clone first
+  // meant that a commit id that does not exist, or a connection that dropped, cost the user the clone
+  // their current results are checked against.
+  const incoming = join(dirname(paths.sourcesDir()), 'incoming', key);
+  try {
+    rmSync(incoming, { recursive: true, force: true });
+    mkdirSync(dirname(incoming), { recursive: true });
+    mkdirSync(paths.sourcesDir(), { recursive: true });
+    fetchCommit(url, want.sha, incoming);
+    git(['checkout', '--quiet', '--detach', want.sha], incoming);
+    // Whatever is at the target now, an older clone or the debris of an interrupted one, is replaced. An
+    // earlier version cloned straight into it, and git refusing a non-empty directory turned one
+    // interrupted run into a permanent failure. Clones are derived from a URL and are safe to discard.
     rmSync(root, { recursive: true, force: true });
+    renameSync(incoming, root);
+  } catch (error) {
+    rmSync(incoming, { recursive: true, force: true });
     return { key, ok: false, reason: `clone failed: ${String(error.stderr || error.message).trim()}` };
   }
 
-  const sha = git(['rev-parse', 'HEAD'], root).trim();
+  const { sha } = want;
 
-  // Re-inspect after any forced re-clone, then split findings into quarantine vs refusal.
+  // Inspect the new tree, then split findings into quarantine vs refusal.
   const { files, bytes, findings } = inspectTree(root);
   const refusable = findings.filter((f) => !f.quarantinable);
 
@@ -341,7 +366,7 @@ export function cloneRepo(url, { force = false } = {}) {
     // rather than asserting "exceeds clone caps", which was simply false for a control-dir refusal.
     const reason = `tree exceeds clone caps (${[...new Set(refusable.map((f) => f.kind))].join(', ')})`;
     mkdirSync(dirname(markerPath), { recursive: true });
-    writeFileSync(markerPath, `${JSON.stringify({ reason, findings: refusable, at: new Date().toISOString() }, null, 2)}\n`);
+    writeFileSync(markerPath, `${JSON.stringify({ reason, sha, findings: refusable, at: new Date().toISOString() }, null, 2)}\n`);
     rmSync(join(root, '.git'), { recursive: true, force: true });
     return { key, ok: false, root, sha, reason, findings: refusable, files, bytes };
   }
@@ -359,7 +384,7 @@ export function cloneRepo(url, { force = false } = {}) {
     return { key, ok: false, root, sha, reason: 'control files remained after quarantine', findings: after };
   }
 
-  return { key, ok: true, root, sha, files, bytes, quarantined, reused: false };
+  return { key, ok: true, root, url, ref, sha, revision: want, files, bytes, quarantined, reused: false };
 }
 
 // Read-only remote probe. Uses ls-remote rather than `git pull`: pulling mutates the working tree
@@ -369,30 +394,59 @@ export function cloneRepo(url, { force = false } = {}) {
 // Asks for HEAD by name. The earlier probe listed branches and tags, compared against `main`, then
 // `master`, then whichever ref sorted first, so a repository whose default branch is `develop` was
 // judged by a branch nobody had analysed.
-export function remoteHead(url) {
-  const out = git(['ls-remote', '--symref', '--', url, 'HEAD'], tmpdir());
-  const sha = /^([0-9a-f]{40,64})\tHEAD$/m.exec(out)?.[1] || null;
-  const branch = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(out)?.[1] || null;
-  if (!sha) throw new Error('remote exposes no HEAD (empty repository)');
-  return { sha, branch };
+//
+// Returns { head, branch, branches, tags }. An annotated tag is listed twice, once as the tag object and
+// once peeled to the commit it names; the peeled line follows and wins.
+export function remoteRefs(url) {
+  const out = git(['ls-remote', '--symref', '--', url, 'HEAD', 'refs/heads/*', 'refs/tags/*'], tmpdir());
+  const refs = { head: null, branch: null, branches: new Map(), tags: new Map() };
+  for (const line of out.split('\n')) {
+    const symref = /^ref: refs\/heads\/(\S+)\tHEAD$/.exec(line);
+    if (symref) refs.branch = symref[1];
+    const m = /^([0-9a-f]{40})\t(\S+)$/.exec(line);
+    if (!m) continue;
+    const [, sha, name] = m;
+    if (name === 'HEAD') refs.head = sha;
+    else if (name.startsWith('refs/heads/')) refs.branches.set(name.slice(11), sha);
+    else if (name.startsWith('refs/tags/')) refs.tags.set(name.slice(10).replace(/\^\{\}$/, ''), sha);
+  }
+  return refs;
 }
 
-// A few small files as they are at the remote's current commit, without a checkout: `--filter=blob:none`
-// fetches the tree and then only the blobs asked for. Lets the drift check compare versions and
-// changelogs without cloning a repository that may turn out not to need it.
-export function remoteFiles(url, names) {
+// Fetch exactly one commit into a new repository at `dir`. Always by commit id, never by name: a name
+// typed by a user never becomes a git argument, and the commit that was looked up is the commit that
+// arrives, even if the branch moves in between. No template, so nobody's personal git hooks run on it.
+function fetchCommit(url, sha, dir, extra = []) {
+  git(['init', '--quiet', '--template=', '--', dir], tmpdir());
+  git(['remote', 'add', 'origin', url], dir);
+  git(['fetch', '--quiet', '--depth', '1', '--no-tags', '--no-recurse-submodules', ...extra, 'origin', sha], dir);
+}
+
+// A few small files as they are at one commit, without a checkout: `--filter=blob:none` fetches the tree
+// and then only the blobs asked for. Lets the drift check compare versions and changelogs without
+// cloning a repository that may turn out not to need it.
+export function remoteFiles(url, sha, names) {
   const dir = mkdtempSync(join(tmpdir(), 'groundtruth-drift-'));
   try {
-    git(['clone', '--quiet', '--depth', '1', '--no-tags', '--single-branch', '--no-checkout', '--filter=blob:none', '--', url, dir], tmpdir());
+    fetchCommit(url, sha, dir, ['--filter=blob:none']);
     const files = {};
     for (const name of names) {
       try {
-        files[name] = git(['show', `HEAD:${name}`], dir);
+        files[name] = git(['show', `${sha}:${name}`], dir);
       } catch { /* not in this repository */ }
     }
     return files;
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// The commit a clone is at, or null when there is none.
+export function cloneHead(key) {
+  try {
+    return git(['rev-parse', 'HEAD'], repoDir(key)).trim();
+  } catch {
+    return null;
   }
 }
 

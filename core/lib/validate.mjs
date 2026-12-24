@@ -124,10 +124,8 @@ function loadReadLog(key) {
     const file = join(repoStateDir(key), 'reads.jsonl');
     // Only reads of the commit now recorded. The log is never truncated, so without this a file read
     // three commits ago would still vouch for a verdict about today's.
-    let sha = null;
-    try {
-      sha = JSON.parse(readFileSync(join(repoStateDir(key), 'manifest.json'), 'utf8')).sha ?? null;
-    } catch { /* no clone recorded, so entries carry no commit either */ }
+    // With no clone recorded, entries carry no commit either.
+    const sha = recordedSha(key);
     const byAgent = new Map();
     for (const line of readFileSync(file, 'utf8').split('\n').filter(Boolean)) {
       let entry;
@@ -150,6 +148,14 @@ function repoStateDir(key) {
   return join(stateRoot(), 'repos', key);
 }
 
+function recordedSha(key) {
+  try {
+    return JSON.parse(readFileSync(join(repoStateDir(key), 'manifest.json'), 'utf8')).sha ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function validateProfile(profile, { key, enforceReads = true } = {}) {
   const errors = [];
   const files = new Map();
@@ -157,6 +163,14 @@ export function validateProfile(profile, { key, enforceReads = true } = {}) {
 
   if (profile.schema_version !== 1) fail(errors, 'profile.schema_version must be 1');
   if (!profile.repo || profile.repo.key !== key) fail(errors, `profile.repo.key must equal ${key}`);
+
+  // The commit is a fact the clone step recorded, and a model copying it can get it wrong. An invented one
+  // used to pass and reach both the report and the provenance record.
+  const recorded = recordedSha(key);
+  const claimed = profile.repo?.sha;
+  if (recorded && claimed && (typeof claimed !== 'string' || claimed.length < 7 || !recorded.startsWith(claimed.toLowerCase()))) {
+    fail(errors, `repo.sha says ${JSON.stringify(claimed)} but the clone is at ${recorded}`);
+  }
 
   checkString(errors, 'prose.what_it_does', profile.prose?.what_it_does, 20, 900);
   checkString(errors, 'prose.how_it_works', profile.prose?.how_it_works, 20, LIMITS.prose);

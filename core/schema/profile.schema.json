@@ -50,7 +50,7 @@
             "string",
             "null"
           ],
-          "description": "Exact ref analysed: tag, branch, or SHA."
+          "description": "The version asked for: tag, branch, or commit id. Null when none was, which means the default branch."
         },
         "sha": {
           "type": [
@@ -495,6 +495,36 @@
             "type": "string",
             "maxLength": 300
           }
+        }
+      }
+    },
+    "revision": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Which version was analysed. Populated from the manifest, not authored by the reconciler.",
+      "properties": {
+        "tracking": {
+          "enum": [
+            "default",
+            "branch",
+            "tag",
+            "commit"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "version": {
+          "type": "string"
         }
       }
     },

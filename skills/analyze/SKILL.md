@@ -25,11 +25,18 @@ Targets come from two places — check both:
 | Input form | Handling |
 |---|---|
 | GitHub URLs in `$targets` / `$ARGUMENTS` | one or more, space or newline separated |
+| `https://github.com/owner/repo@v1.2.3` | that version: a tag, a branch, or a full 40-character commit id |
+| a GitHub release, tag or commit page | the version the page shows |
 | A file path ending `.txt` | read it; one URL per line; skip blank lines and `#` comments |
 | No arguments | **discovery mode** — see Step 2B |
 
-Deduplicate. Validate each against `^https://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?/?$`.
-Warn about non-matches; do not silently drop them.
+Without a version, the newest commit on the default branch is analysed. That is often not what someone
+would install, so if they ask whether to install or adopt something and name no version, say which one you
+are about to check at the approval step.
+
+Deduplicate. `paths.mjs --json <url>` says whether an address is usable: `repo_key` is null when it is not.
+Warn about those; do not silently drop them. One run holds one version of a repository. If the user names
+two versions of the same one, ask which to do first.
 
 ## Path contract
 
@@ -154,7 +161,13 @@ It refuses a tree that exceeds the size or file caps, one with a symlink pointin
 clone directory inside the current project. A refusal is a normal outcome — report it and continue; never
 clone by hand to work around one.
 
-Read what was quarantined, and pass that list to every agent below as `QUARANTINED`:
+Pass the address exactly as given, version included. The script looks the name up in the remote's own list
+of tags and branches and fetches that commit. A tag wins over a branch of the same name, and the output
+warns when both exist. Show that warning to the user: it is how someone would swap the code behind a
+release.
+
+Read what the clone step recorded. Pass `sha` to the agents as `REPO_SHA`, `requested` as `REPO_REF`, and
+the quarantine list to every agent below as `QUARANTINED`:
 
 ```bash
 node ${CLAUDE_PLUGIN_ROOT}/scripts/state.mjs manifest <owner.repo>
@@ -183,8 +196,9 @@ rejections. Show the three buckets at the approval checkpoint below, not before 
 node ${CLAUDE_PLUGIN_ROOT}/scripts/drift.mjs
 ```
 
-Compares the recorded SHA against the remote's default branch (`git ls-remote`, read-only, no local
-mutation). When it differs, fetches only the version manifests and changelog to grade the change.
+Compares the recorded SHA against what the same request would get now: the default branch, the branch
+that was named, or the tag (`git ls-remote`, read-only, no local mutation). A commit chosen by id never
+drifts. When it differs, fetches only the version manifests and changelog to grade the change.
 Emits one of:
 
 | Level | Meaning | Action |
@@ -197,6 +211,13 @@ Emits one of:
 `clone.mjs` asks GitHub for the current commit, so running it again on a repo that moved fetches the new
 code and puts the old results aside under `history/`. Do not run it for `CONTENT_DRIFT`: the profile
 still describes the commit it was made from, and it needs that clone to stay valid.
+
+A `WARNING` line means a tag was moved or deleted after it was analysed. Put it at the top of the approval
+checkpoint in the script's words. A release that changes after publication is a finding about the project,
+not bookkeeping.
+
+To analyse a different version of a known repository, run `clone.mjs <url>@<version>`. Its earlier results
+are archived, not merged.
 
 `UNKNOWN_DRIFT` exists because a network blip used to trigger a full re-analysis. Never guess.
 
@@ -236,7 +257,7 @@ If discovery ran more than 7 days ago, warn that candidates may be stale.
 
 Repos in the approved queue are processed in parallel; stages within a repo are sequential.
 
-**5a. `groundtruth:analyzer`** (tier: medium) — pass `REPO_NAME`, `REPO_PATH`, `REPO_URL`, `REPO_SHA`,
+**5a. `groundtruth:analyzer`** (tier: medium) — pass `REPO_NAME`, `REPO_PATH`, `REPO_URL`, `REPO_REF`, `REPO_SHA`,
 `LAST_COMMIT`, `ANALYSIS_DATE`, `QUARANTINED`, and `model: <medium>`. Receives `analysis.json`. If it fails, mark and continue; do not substitute a
 different agent.
 
@@ -276,6 +297,9 @@ from the JSON's `prose` fields; the reconciler never writes the report itself.
 ```bash
 node ${CLAUDE_PLUGIN_ROOT}/scripts/render.mjs <owner.repo>
 ```
+
+If it says a clone is missing or no longer at the commit its results describe, run the `--restore` command
+it prints and render again.
 
 One repo at a time. The renderer is the only writer of the report — that is what makes concurrent
 runs and repeated renders safe.

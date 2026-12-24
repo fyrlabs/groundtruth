@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseTarget } from './target.mjs';
 
 // core/lib/paths.mjs -> core/ -> <plugin root>
 export const CORE_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -16,14 +17,10 @@ export const PLUGIN_ROOT = process.env.CLAUDE_PLUGIN_ROOT
 
 const SKILL_DIRS = ['.claude/groundtruth', '.groundtruth'];
 
-// GitHub only for now. Other forges and non-repo targets are rejected loudly rather than
-// half-parsed: a mis-parsed URL becomes a wrong sources/ directory and a profile attributed to
-// the wrong project, which is worse than a clear error.
+// Identity is the repository, not the version: one clone and one live profile per repository, and the
+// version is recorded beside them. target.mjs holds the address grammar.
 export function repoKey(url) {
-  const m = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(String(url).trim());
-  if (!m) return null;
-  const key = `${m[1].toLowerCase()}.${m[2].toLowerCase()}`.replace(/[^a-z0-9._-]/g, '-');
-  return key.includes('.') ? key : null;
+  return parseTarget(url)?.key ?? null;
 }
 
 export function repoParts(key) {

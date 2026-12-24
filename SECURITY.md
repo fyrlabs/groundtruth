@@ -55,7 +55,12 @@ Four layers, in order of how much they actually buy.
   `scripts/write-payload.mjs`, which validates before accepting. This removes the *direct*
   self-escalation path — an agent cannot rewrite `skills/`, `agents/`, or `settings.json` with a tool
   call. It does not remove it entirely; see "What is not defended".
-- **Git operations are read-only.** `clone.mjs` clones shallow. `drift.mjs` uses `git ls-remote`, and
+- **A version is looked up, not passed on.** The name you type is matched against the tags and branches the
+  remote lists, and git is given the resulting 40-character commit id, so a name shaped like an option
+  never reaches it. A tag wins over a branch of the same name. Git's own `clone --branch` does the
+  opposite, which lets anyone who can push a branch replace the code behind a release name.
+- **Git operations are read-only.** `clone.mjs` fetches a single commit, with your personal git hooks and
+  Git LFS downloads switched off. `drift.mjs` uses `git ls-remote`, and
   when the commit has changed it reads the version manifests and changelog through a temporary clone with
   no checkout. The address comes from the clone step and must name the repository it is filed under, so
   text a model wrote is never handed to git. No `git pull` ever runs against an untrusted checkout with
@@ -144,7 +149,10 @@ Stated plainly, because a tool that overstates its guarantees is worse than one 
   2 still apply.
 - **A repository that is malicious only at a future commit.** Analysis pins the exact SHA it examined
   and records it, so a benign-today result can be reported on a repo that turns hostile at its next
-  release. Read the recorded SHA; do not assume the current HEAD matches it.
+  release. Read the recorded SHA; do not assume the current HEAD matches it. A tag can be moved after the
+  fact, and only the next drift check notices.
+- **The published package.** A tag names source code. What a registry serves under the same version number
+  may have been built from something else, and Groundtruth does not compare them.
 - **Live data decays.** Stars, commit dates, and issue counts are point-in-time. Each carries an
   observation date for that reason.
 - **Benchmarks are not reproduced.** A project's own benchmark numbers are `self-reported` unless an

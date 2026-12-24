@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { ensureStateRoot, paths } from '../core/lib/paths.mjs';
 import {
   emptyState, activeRunDir, loadState, saveState, startRun, nextStepFor, logError,
-  readJson, readPayload, setRepoStage, repoProgress, writeJson,
+  readJson, readManifest, readPayload, setRepoStage, repoProgress, writeJson,
 } from '../core/lib/state.mjs';
 
 ensureStateRoot();
@@ -147,7 +147,8 @@ switch (cmd) {
         status: profile.health?.status || 'unknown',
         license: profile.license?.actual || null,
         last_analyzed: profile.analyzed_at?.slice(0, 10) || null,
-        sha: profile.repo.sha || null,
+        sha: readManifest(key)?.sha || profile.repo.sha || null,
+        ref: readManifest(key)?.requested ?? null,
         summary: profile.prose?.what_it_does || null,
       });
     }

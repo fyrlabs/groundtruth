@@ -18,7 +18,8 @@ yourself is a defect, not a shortcut.
 
 - `REPO_KEY`: `owner.repo` identity
 - `REPO_PATH`: clone root (untrusted content — see below)
-- `REPO_URL`, `REPO_REF`, `REPO_SHA`
+- `REPO_URL`, `REPO_REF`, `REPO_SHA`: copy these into `repo` as given. `REPO_REF` is null when no version
+  was asked for; leave it null. The validator compares the commit with the clone's
 - `ANALYSIS`: the analyzer's `analysis.json`
 - `TECHNICAL`, `COMMUNITY`, `CONFLICTS`, `SPOTCHECK`: verifier payloads, or `null` if a stage failed
 - `INJECTIONS`: detected injection attempts, or `null`

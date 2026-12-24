@@ -11,6 +11,8 @@ import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from 
 import { join } from 'node:path';
 import { paths, reportPath, repoParts, repoStateDir } from './paths.mjs';
 import { readJson } from './state.mjs';
+import { cloneHead } from './clone.mjs';
+import { describeRevision } from './target.mjs';
 import { validateProfile } from './validate.mjs';
 
 const MARKER_START = '<!-- groundtruth:profile:<key> -->';
@@ -51,6 +53,11 @@ function mdCell(text) {
   return esc(text).slice(0, 300) || '—';
 }
 
+// A name the repository chose, as inline code that it cannot close.
+function codeSpan(text) {
+  return `\`${esc(text).replace(/`/g, '').slice(0, 100)}\``;
+}
+
 function renderQuarantine(profile) {
   const files = profile.quarantined_control_files || [];
   if (!files.length) return null;
@@ -76,9 +83,10 @@ function renderProfile(profile) {
   out.push('');
 
   const status = health.status ? `**${esc(health.status)}**${health.replaced_by ? ` — replaced by \`${esc(health.replaced_by)}\`` : ''}` : '—';
-  const ref = repo.ref ? ` @ \`${esc(repo.ref)}\`` : '';
   const sha = repo.sha ? ` (\`${esc(repo.sha.slice(0, 12))}\`)` : '';
-  out.push(`${status} · analyzed ${esc(profile.analyzed_at?.slice(0, 10))}${ref}${sha} · license **${esc(license.actual || 'unknown')}** ${TIER_ICON[license.tier] || ''}`);
+  out.push(`${status} · analyzed ${esc(profile.analyzed_at?.slice(0, 10))}${repo.sha ? '' : ' · commit not recorded'} · license **${esc(license.actual || 'unknown')}** ${TIER_ICON[license.tier] || ''}`);
+  const revision = describeRevision(profile.revision, codeSpan);
+  if (revision || sha) out.push(`Version analysed: ${revision || 'not recorded'}${sha}`);
   // Grouped digits via a fixed locale: toLocaleString() without a locale varies with the host's
   // settings, which is one way a "deterministic" renderer stops being byte-identical.
   if (health.stars != null) out.push(`Stars: ${groupDigits(health.stars)} (observed ${esc(health.stars_observed_at || 'unknown')})`);
@@ -330,6 +338,14 @@ export function listProfiles() {
     // Fold the clone-time quarantine record in, so the report discloses it without the reconciler
     // having to remember what the clone step found.
     const manifest = readJson(join(dir, key, 'manifest.json'), {});
+    // The same for which code this is. The reconciler is asked for a commit and checked against the
+    // record, but what the reader sees comes from the record itself.
+    if (manifest.sha) {
+      profile.repo = { ...profile.repo, url: manifest.url || profile.repo.url, ref: manifest.requested ?? null, sha: manifest.sha };
+      if (manifest.tracking) {
+        profile.revision = { tracking: manifest.tracking, name: manifest.name ?? null, tags: manifest.tags || [], version: manifest.version || '' };
+      }
+    }
     profile.quarantined_control_files = (manifest.quarantined || []).map((q) => ({
       path: q.path,
       kind: q.kind,
@@ -346,6 +362,14 @@ export function renderReport({ keys = null, now = new Date() } = {}) {
   const synthesis = readJson(join(paths.stateRoot(), 'run.json'), null);
   let profiles = listProfiles();
   if (keys?.length) profiles = profiles.filter((p) => keys.includes(p.repo.key));
+
+  // Quotations are checked against the files on disk, and the clone cache is shared between projects. If
+  // another one moved a clone, every quotation would fail with a message about text that is not there.
+  const moved = profiles.filter((p) => p.revision && cloneHead(p.repo.key) !== p.repo.sha);
+  if (moved.length) {
+    throw new Error(`refusing to render: the clone of ${moved.map((p) => p.repo.key).join(', ')} is missing, or no longer at the commit its results describe. ` +
+      `Run: node scripts/clone.mjs --restore ${moved.map((p) => p.repo.key).join(' ')}`);
+  }
 
   const invalid = profiles
     .map((p) => ({ key: p.repo.key, result: validateProfile(p, { key: p.repo.key, enforceReads: false }) }))
@@ -406,6 +430,7 @@ export function buildProvenance(profiles, now = new Date()) {
     wasRevisionOf: profiles.map((p) => ({
       subject: p.repo.key,
       object: `${p.repo.key}@${p.repo.sha || 'unknown'}`,
+      ...(p.revision ? { revision: describeRevision(p.revision) } : {}),
     })),
   };
 }
@@ -420,6 +445,7 @@ function buildLlmsTxt(profiles) {
   for (const p of profiles) {
     const cov = p.coverage || {};
     lines.push(`## ${p.repo.owner}/${p.repo.name}`, '', `- url: ${p.repo.url}`);
+    if (p.repo.sha) lines.push(`- commit: ${esc(p.repo.sha)}${p.revision ? ` (${describeRevision(p.revision, esc)})` : ''}`);
     lines.push(`- license: ${p.license?.actual || 'unknown'}`);
     lines.push(`- status: ${p.health?.status || 'unknown'}`);
     lines.push(`- claims: ${cov.claims_total ?? 0} (${cov.verified ?? 0} verified, ${cov.uncovered ?? 0} uncovered)`);

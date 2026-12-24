@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Print the resolved path layout. Callers must not hardcode paths.
 
-import { ensureStateRoot, paths, repoKey } from '../core/lib/paths.mjs';
+import { ensureStateRoot, paths } from '../core/lib/paths.mjs';
+import { parseTarget } from '../core/lib/target.mjs';
 
 const root = ensureStateRoot();
 const out = {
@@ -14,9 +15,10 @@ const out = {
 };
 
 if (process.argv[2]) {
-  const key = repoKey(process.argv[2]);
-  out.repo_key = key;
-  if (key) out.repo_dir = `${paths.sourcesDir()}/${key}`;
+  // The address comes after the flags as often as before them.
+  const target = parseTarget(process.argv.slice(2).find((a) => !a.startsWith('--')) || '');
+  out.repo_key = target?.key ?? null;
+  if (target) Object.assign(out, { repo_dir: `${paths.sourcesDir()}/${target.key}`, repo_url: target.url, repo_ref: target.ref });
 }
 
 if (process.argv.includes('--json')) {

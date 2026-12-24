@@ -14,6 +14,7 @@ an explicit note that nobody did.
 
 ```
 /groundtruth:analyze https://github.com/owner/repo [more URLs…]
+/groundtruth:analyze https://github.com/owner/repo@v1.2.3   # a tag, a branch, or a full commit id
 /groundtruth:analyze /path/to/urls.txt     # one URL per line, # comments allowed
 /groundtruth:analyze                        # discovery mode: find candidates in your domain
 ```
@@ -29,10 +30,15 @@ For each repository:
 | **Reconcile** | Resolves contradictions, assigns tiers, writes `profile.json`. |
 | **Render** | A script turns state into the report. No model writes the report. |
 
+**Check the version you would install.** Without `@version`, the newest commit on the default branch is
+analysed, and the report says when that is not a tagged release. A GitHub release or tag page address works
+too. The version and commit in the report come from the clone step, never from a model.
+
 Re-running resumes from disk. A completed repository is re-analysed only when its default branch has moved
 and the change is a major or minor version or a new breaking entry in the changelog. A smaller change gets
 a live spot-check, and the profile keeps naming the commit it describes. When a repository is analysed
-again, the earlier results move to `history/<commit>/` beside the new ones.
+again, the earlier results move to `history/<commit>/` beside the new ones. A tag is expected never to
+change, so one that does gets a warning of its own.
 
 ## The tiers
 

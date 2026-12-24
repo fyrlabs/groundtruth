@@ -430,3 +430,33 @@ through a clone with no checkout answers the same question for a fraction of the
 after upgrading. A profile leaves the report as soon as its repository is cloned again and returns when the
 new analysis finishes, because its quotations can no longer be checked against the code on disk. A project
 that declares no version, or whose version nobody bumps, only ever reaches a live spot-check on drift.
+
+---
+
+## 16. A version is resolved to a commit before git sees it
+
+**Decision.** A target may name a version as `owner/repo@name`, or be the address of a GitHub release, tag or
+commit page. The name is compared with the refs the remote lists, tags before branches, and the clone
+fetches the commit id that comes out. The clone step records what was asked for, what it resolved to, and
+which tags sit on that commit. The report is rendered from that record, and the validator rejects a profile
+whose commit differs from it. With no version named, the default branch is analysed, as before.
+
+**Reasoning.** People install releases, and the pipeline could only look at the newest commit. On one real
+repository the newest commit and the release eleven days older carried the same version number in their
+manifest, so the clone step printed the release's number over code that was not in it. The commit in the
+report was typed in by the reconciler, and an invented one validated.
+
+Resolving first settles three things at once. Text from a user, or from a URL list someone else wrote, never
+becomes a git argument. A branch named like a release cannot take its place, which `git clone --branch`
+allows. And the commit that was looked up is the commit that is fetched, even if a branch moves in between.
+
+**Alternatives considered.** A `--ref` option: rejected, one run covers several repositories and each needs
+its own version. Analysing the newest release by default: rejected, many repositories have none, and it
+would silently change what existing users get. Keeping several versions live side by side: deferred, since
+it changes the identity every path, guard and read-log key rests on. Moving a repository to another version
+archives the earlier results instead.
+
+**Tradeoff.** A short commit id cannot be resolved remotely and is refused. The clone cache is shared between
+projects, so two projects that want different versions of one repository take turns: rendering stops and
+names the `--restore` command that puts the clone back. A tag whose name contains a comma has to be given as
+a commit id.
