@@ -10,15 +10,12 @@
 // command *text*, so the same program invoked differently escapes them. That is precisely why this
 // exists alongside them rather than instead of them.
 
-import { join, resolve, sep } from 'node:path';
-import { allow, cloneRoot, deny, logEvent, readStdin, stateRoot } from './hook-lib.mjs';
+import { resolve } from 'node:path';
+import { PLUGIN_ROOT, allow, cloneRoot, deny, logEvent, readStdin } from './hook-lib.mjs';
 
 const { tool_input: input = {} } = await readStdin();
 const command = String(input.command || '');
 if (!command) allow();
-
-const inPath = (root, p) => p === root || p.startsWith(root + sep);
-const home = process.env.HOME || '';
 
 // Secrets this pipeline has no reason to read. The threat is exfiltration of the *user's* files —
 // which is worse than a repo producing a wrong verdict, and was entirely absent from the original
@@ -77,13 +74,22 @@ function escapeRegExp(text) {
 const CONFIGURED_ROOT = cloneRoot();
 const CONFIGURED_PATH = new RegExp(escapeRegExp(CONFIGURED_ROOT) + '(?:[/\\\\]|$)', 'i');
 
+// One of this plugin's own scripts, run plainly: `node <plugin>/scripts/x.mjs` and arguments, nothing chained,
+// piped, substituted or redirected. The plugin is installed under a folder called groundtruth, so the pattern
+// below took every such command for one that touches a clone, and then an address containing the word `install`
+// or ending in `.git` was enough to refuse the clone step itself. A line break ends a command, so none is allowed.
+const PLUGIN_ROOTS = [PLUGIN_ROOT, process.env.CLAUDE_PLUGIN_ROOT && resolve(process.env.CLAUDE_PLUGIN_ROOT)].filter(Boolean);
+const OWN_SCRIPT = new RegExp(`^ *node +(["']?)(?:${PLUGIN_ROOTS.map(escapeRegExp).join('|')})/scripts/[a-z-]+\\.mjs\\1` +
+  `(?: +(?:'[^'\\n]*'|"[^"$\`\\\\\\n]*"|[^\\s'"\`$;&|<>()\\\\]+))*(?: +2>&1)? *$`);
+const ownScript = OWN_SCRIPT.test(command);
+
 const GROUNDTRUTH_PATH = /(?:\.cache\/groundtruth|groundtruth[\w.-]*(?:\/|$))/;
 
 // Detect a clone path from the command text itself, not only from the configured root. The clone
 // directory is configurable and a previous version may have written elsewhere; matching the literal
 // configured path missed every `git -C ~/.cache/groundtruth/... pull` and let it through.
-const touchesClone = CONFIGURED_PATH.test(command) || GROUNDTRUTH_PATH.test(command) ||
-  /(?:-C|--git-dir|--work-tree)[\s"'=]+[^\s"']*groundtruth/i.test(command);
+const touchesClone = !ownScript && (CONFIGURED_PATH.test(command) || GROUNDTRUTH_PATH.test(command) ||
+  /(?:-C|--git-dir|--work-tree)[\s"'=]+[^\s"']*groundtruth/i.test(command));
 
 // Redirects: `>`, `>>` and `n>`, but not `2>&1` or `&>`, which duplicate a descriptor rather than write
 // a file, and not `->` or `=>`. The previous pattern required a digit before the `>`, so `echo x > <file>`
@@ -112,7 +118,7 @@ if (touchesClone && MUTATING.test(command)) {
 // writes a real file, and requiring a leading space before the path let `echo x >/etc/passwd` through.
 const SYSTEM_WRITE = /(?:^|[\s"'`>|;&(])(?:~|\$HOME|\$\{HOME\}|\/etc|\/usr|\/bin|\/sbin|\/opt|\/private\/etc|\/var|\/root|\/Users)(?:\/|$)/;
 const WRITE_VERB = /\b(?:rm|mv|cp|chmod|chown|ln|mkdir|tee|dd|install|touch|chmod)\b|(?:^|[\s])[>]\s*\S|(?:^|[\s])>>?\s*\S/;
-if (SYSTEM_WRITE.test(command) && WRITE_VERB.test(command)) {
+if (!ownScript && SYSTEM_WRITE.test(command) && WRITE_VERB.test(command)) {
   logEvent('bash-denied-system-write', { command: command.slice(0, 200) });
   deny('Blocked: this writes to a system or user configuration path. Groundtruth clones and reads ' +
     'repositories; it has no reason to modify the user\'s machine, and an agent processing ' +
@@ -125,7 +131,7 @@ if (SYSTEM_WRITE.test(command) && WRITE_VERB.test(command)) {
 // more than push/pull: `git config core.pager` is arbitrary code execution, and `checkout`/`reset`/
 // `clean` move the tree under the analyzers so two agents read different bytes of one file.
 const GIT_READONLY = /^(?:log|show|rev-parse|ls-files|ls-tree|cat-file|describe|status|diff|blame|grep|shortlog|rev-list|for-each-ref|var|count-objects)$/;
-if (/\bgit\b/.test(command) && (touchesClone || /\bpush\b|\bset-url\b/.test(command))) {
+if (!ownScript && /\bgit\b/.test(command) && (touchesClone || /\bpush\b|\bset-url\b/.test(command))) {
   // Skip global options and their arguments; `-C <path>` consumes the path, so the token after it
   // is not the subcommand.
   const tokens = command.split(/\s+/).filter(Boolean);

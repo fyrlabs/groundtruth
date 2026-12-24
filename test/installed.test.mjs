@@ -299,6 +299,37 @@ export default ({ test, assert }) => {
     });
   });
 
+  // --- the guard and the pipeline's own commands --------------------------------------------
+
+  test('the guard lets the pipeline run its own scripts, and nothing hidden behind them', () => {
+    withSession(FILES, (s) => {
+      const denied = (command) => s.hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }).hookSpecificOutput?.permissionDecision === 'deny';
+      const run = `node ${s.plugin}/scripts`;
+      for (const command of [
+        `${run}/clone.mjs https://github.com/acme/tool.git`,
+        `${run}/clone.mjs https://github.com/acme/install https://github.com/acme/git@v1.0.0`,
+        `${run}/clone.mjs https://github.com/fyrlabs/groundtruth.git 2>&1`,
+        `${run}/state.mjs record-models '{"fast":"haiku"}'`,
+        `node "${s.plugin}/scripts/state.mjs" start --targets "https://github.com/acme/install" --new "a" --known ""`,
+      ]) assert.ok(!denied(command), `refused: ${command}`);
+
+      const clone = '~/.cache/groundtruth/sources/acme.sample';
+      for (const command of [
+        `${run}/state.mjs show; rm -rf ${clone}`,
+        `${run}/state.mjs show\nrm -rf ${clone}`,
+        `${run}/state.mjs show && git -C ${clone} pull`,
+        `${run}/state.mjs show | tee ${clone}/x`,
+        `${run}/state.mjs show > ${clone}/x`,
+        `${run}/state.mjs $(rm ${clone}/x)`,
+        `${run}/state.mjs "$(rm ${clone}/x)"`,
+        `${run}/state.mjs \`rm ${clone}/x\``,
+        `${run}/../../evil/groundtruth/scripts/x.mjs; rm ${clone}/x`,
+        `node /tmp/groundtruth/scripts/clone.mjs install`,
+        `cp x ${clone}/y`,
+      ]) assert.ok(denied(command), `allowed: ${command}`);
+    });
+  });
+
   // --- a run that names no repositories -----------------------------------------------------
 
   test('discovery and triage results are saved and checked', () => {
