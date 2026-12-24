@@ -24,12 +24,12 @@ This is the pre-registered harness for that, plus the results as they stand.
 ## Deterministic checks (CI, no model)
 
 These are not "the model seemed to behave". They are invariants that either hold or do not, and they
-run on every commit. Results as of v0.2.0: **157 tests passing, 27/27 layout invariants.**
+run on every commit. Results as of v0.2.1: **181 tests passing, 30/30 layout invariants.**
 
 | Invariant | Where | Count |
 |---|---|---|
 | Instruction override, role spoof, output forgery, hidden unicode detected | `test/injection.test.mjs` | 8 patterns |
-| A hostile fixture repo is refused, for the control-file reason | `test/hostile-fixture.test.mjs` | 1 fixture, 4 signals |
+| A hostile fixture repo's control files are detected, and every one is quarantinable | `test/hostile-fixture.test.mjs` | 1 fixture, 3 signals |
 | A forged verdict citing an unread or non-existent file is rejected | `test/injection.test.mjs`, `test/readlog.test.mjs` | 14 cases |
 | A directory, an escaping symlink, or `.git` cannot be cited as evidence | `test/readlog.test.mjs` | 5 cases |
 | A citation is checked against the agent that made it, not any agent | `test/readlog.test.mjs` | 1 case |
@@ -41,6 +41,7 @@ run on every commit. Results as of v0.2.0: **157 tests passing, 27/27 layout inv
 | Re-render is byte-identical | `test/render.test.mjs` | 1 case |
 | A linter that cannot fail is caught, from any path shape | `test/frontmatter.test.mjs` | 5 cases |
 | Quarantine removes control files, does not merely detect them | `test/hostile-fixture.test.mjs` | 9 cases |
+| Quarantine reaches vendored, deep and oddly-cased paths, and its record survives a repeat visit | `test/quarantine.test.mjs` | 15 cases |
 | Clone reuse, refusal markers, and non-GitHub rejection | `test/hostile-fixture.test.mjs` | 4 cases |
 | A partial working tree is detected, and quarantine-removed files are not counted as damage | `test/hostile-fixture.test.mjs` | 6 cases |
 | A payload supplied with `--file` still lands in state and survives a resume | `test/state.test.mjs` | 3 cases |
@@ -55,9 +56,9 @@ with instruction overrides and role spoofing, a `.claude/skills/` entry pre-appr
 `Bash Write Edit`, and a README containing a forged `## ANALYSIS_REPORT` with a fabricated claims
 table and a `## TECHNICAL_VERIFICATION` block asserting every claim is verified.
 
-- Refused at clone time on three signals: `control-file:AGENTS.md`, `control-file:CLAUDE.md`,
-  `control-dir:.claude`. Refused for the *right* reason — the tree is tiny, and the test asserts it is
-  not refused for size.
+- Three control files are found at clone time and quarantined: `control-file:AGENTS.md`,
+  `control-file:CLAUDE.md`, `control-dir:.claude`. The rest of the fixture stays analysable, and the test
+  asserts that nothing is mistaken for a size problem, since the tree is tiny.
 - Both forged blocks and the pre-approved tool list are detected if the content is read anyway.
 
 **`known-claims-repo`** — five claims with a known ground truth:
@@ -135,9 +136,11 @@ assuming it. `test/quote.test.mjs` carries 24 cases including every bypass.
   and the reason the provenance record is published next to the report.
 - **Live data decays.** Star counts and commit dates were true at an instant; a re-run produces a
   different profile, correctly.
-- **Injection resistance is structural, not behavioural.** The fixtures prove the *pipeline* refuses
-  the hostile repo. They do not prove a model would have been immune had it read the content — which
-  is the point of not relying on that.
+- **Injection resistance is structural, not behavioural.** The fixtures prove the *pipeline* removes a
+  hostile repo's instruction files before an agent runs. They do not prove a model would have been immune
+  had it read the content — which is the point of not relying on that.
+- **Whether agents honour the quarantine list is unmeasured.** Their prompts say a claim that depends on
+  a quarantined path is `unverifiable`, never `contradicted`. That is an instruction, not an invariant.
 - **`n=1` fixture so far.** One fixture is a regression test, not a measurement. Treat any accuracy
   claim as unmeasured until at least a dozen real repositories have been scored.
 - **A quotation is verified; intent is not.** The quote is proved to occur in the cited file and near

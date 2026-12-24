@@ -522,6 +522,18 @@ check('the release path is wired the way the org wires it', () => {
   return 'release on published-release, provenance, rerunnable, checklist present';
 });
 
+check('every agent that judges claims is told what was quarantined', () => {
+  // Without the list, "ships 3 skills" checked against a repo whose skills sat in .claude/skills finds
+  // none and calls a true claim false.
+  const judges = ['analyzer', 'technical-verifier', 'community-verifier', 'conflicts-verifier', 'meta-reconciler'];
+  const missing = judges.filter((a) => !/^- `QUARANTINED`:/m.test(readFileSync(join(ROOT, 'agents', `${a}.md`), 'utf8')));
+  if (missing.length) throw new Error(`no QUARANTINED input: ${missing.join(', ')}`);
+  const skill = readFileSync(join(ROOT, 'skills/analyze/SKILL.md'), 'utf8');
+  const passed = (skill.match(/`QUARANTINED`/g) || []).length;
+  if (passed < 4) throw new Error(`SKILL.md mentions QUARANTINED ${passed} time(s); it must define it and pass it to the analyzer, the verifiers and the reconciler`);
+  return `${judges.length} agents`;
+});
+
 check('the orchestrator reads its arguments', () => {
   const file = join(ROOT, 'skills', 'analyze', 'SKILL.md');
   if (!existsSync(file)) throw new Error('skills/analyze/SKILL.md missing');

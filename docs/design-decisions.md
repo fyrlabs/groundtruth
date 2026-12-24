@@ -154,6 +154,33 @@ Two constraints make this safe, and both are load-bearing:
 2. **The move is verified, not assumed.** After quarantining, the tree is re-inspected; if any
    instruction-shaped path remains, or a move failed, the clone is discarded rather than analysed.
 
+### Amendment (v0.2.1) — what quarantine covers, and what it costs
+
+The v0.2.0 amendment said the move is verified and that depth overruns refuse. Both were wrong as built.
+The walk stopped at 12 levels without a finding, skipped `vendor/`, `node_modules/`, `dist/`, `build/` and
+`target/`, and matched names exactly, so control files survived in all of those places and the
+verification, which used the same walk, agreed that nothing was left. Reusing a clone also overwrote the
+record with an empty list, so the disclosure disappeared from the second visit on.
+
+**Decision.** The walk covers the whole working tree, compares names without case, and has no depth limit.
+Vendored and build folders are searched but still not counted towards the caps. Escaping symlinks are
+found there too, and refuse. The record survives reuse, is trusted only for the commit it was written for,
+and lists the names of the files a quarantined folder held. `clone.mjs` stops when the clone directory is
+inside the directory the session runs in.
+
+**Reasoning.** The boundary is still where clones live. Quarantine is the second line, and a second line
+that reports success over a miss is worse than none, because the report says the files were removed.
+
+**Alternatives considered.** Refusing deep trees, as the text claimed: rejected, Java-style source trees
+pass 12 levels routinely. Warning about a clone directory inside the project rather than stopping:
+rejected, it switches off the main defence, and a warning in a long run is not read.
+
+**Tradeoff.** Matching without case quarantines a documentation page called `docs/agents.md`. The read
+guard already denied that file, so no agent loses anything, but it is now listed in the report. Starting a
+session in the home folder no longer works with the default clone location. And evidence is lost: a claim
+about files that were quarantined cannot be confirmed. Agents are given the list and told to call such a
+claim `unverifiable`, never `contradicted`, which is an instruction to a model and not an invariant.
+
 **Alternatives reconsidered.** Deleting the files: rejected, the project's own instructions are
 evidence — a report should be able to say what a repository told its AI tools to do. Keeping them in
 place behind a read guard: rejected, one guard miss away from being read.

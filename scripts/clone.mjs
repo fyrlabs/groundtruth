@@ -5,7 +5,7 @@
 
 import { ensureStateRoot } from '../core/lib/paths.mjs';
 import { cloneRepo } from '../core/lib/clone.mjs';
-import { setRepoStage, writeJson } from '../core/lib/state.mjs';
+import { readJson, setRepoStage, writeJson } from '../core/lib/state.mjs';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { paths } from '../core/lib/paths.mjs';
@@ -50,14 +50,23 @@ for (const r of results) {
     // Quarantine is persisted, not just printed. stdout is ephemeral, so a registry entry for a repo
     // that shipped a dozen AGENTS.md files would otherwise contain no record that it did — which
     // inverts the property the registry exists for.
-    writeJson(join(dir, 'manifest.json'), {
-      sha: r.sha,
-      version,
-      ref: 'HEAD',
-      files: r.files ?? null,
-      quarantined: (r.quarantined || []).map((q) => ({ kind: q.kind, path: q.path })),
-      cloned_at: new Date().toISOString(),
-    });
+    // A reused clone was inspected when it was made, so its record stands. Rewriting it from a reuse
+    // erased the file count, the clone date, and the list of what had been quarantined.
+    const previous = readJson(join(dir, 'manifest.json'), null);
+    if (!(r.reused && previous?.sha === r.sha)) {
+      writeJson(join(dir, 'manifest.json'), {
+        sha: r.sha,
+        version,
+        ref: 'HEAD',
+        files: r.files ?? null,
+        quarantined: (r.quarantined || []).map((q) => ({
+          kind: q.kind,
+          path: q.path,
+          ...(q.files ? { files: q.files, file_count: q.file_count } : {}),
+        })),
+        cloned_at: new Date().toISOString(),
+      });
+    }
     setRepoStage(r.key, 'clone', 'done');
 
     process.stdout.write(`ok        ${r.key}${r.reused ? ' (reused)' : ''} sha=${r.sha?.slice(0, 12)}${version ? ` v${version}` : ''}${r.files ? ` files=${r.files}` : ''}\n`);

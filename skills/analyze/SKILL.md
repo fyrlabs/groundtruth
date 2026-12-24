@@ -146,10 +146,22 @@ parsed as a real repo on the next run).
 node ${CLAUDE_PLUGIN_ROOT}/scripts/clone.mjs <url> [<url> ...]
 ```
 
-This is the only sanctioned way to fetch a repo. It clones shallow, outside the project tree, and
-refuses anything with an embedded `.claude/` directory, `CLAUDE.md`, or `AGENTS.md`, or that exceeds
-the size/file caps. A refusal is a normal outcome — report it and continue; never clone by hand to
-work around a refusal.
+This is the only sanctioned way to fetch a repo. It clones shallow and outside the project tree.
+`CLAUDE.md`, `AGENTS.md`, `.claude/` and similar files are moved into quarantine and the repo is analysed
+without them. That is normal, and most repos in the agent ecosystem ship some.
+
+It refuses a tree that exceeds the size or file caps, one with a symlink pointing outside the clone, and a
+clone directory inside the current project. A refusal is a normal outcome — report it and continue; never
+clone by hand to work around one.
+
+Read what was quarantined, and pass that list to every agent below as `QUARANTINED`:
+
+```bash
+node ${CLAUDE_PLUGIN_ROOT}/scripts/state.mjs manifest <owner.repo>
+```
+
+Without it an agent cannot tell "this repo ships no skills" from "its skills were moved out of reach", and
+would mark a true claim false.
 
 Failures mark that repo `clone_failed` in state and do not halt the run.
 
@@ -220,10 +232,11 @@ If discovery ran more than 7 days ago, warn that candidates may be stale.
 Repos in the approved queue are processed in parallel; stages within a repo are sequential.
 
 **5a. `groundtruth:analyzer`** (tier: medium) — pass `REPO_NAME`, `REPO_PATH`, `REPO_URL`, `REPO_SHA`,
-`LAST_COMMIT`, `ANALYSIS_DATE`, and `model: <medium>`. Receives `analysis.json`. If it fails, mark and continue; do not substitute a
+`LAST_COMMIT`, `ANALYSIS_DATE`, `QUARANTINED`, and `model: <medium>`. Receives `analysis.json`. If it fails, mark and continue; do not substitute a
 different agent.
 
-**5b. Three verifiers in parallel** (tier: medium for all three) — pass `model: <medium>` on each.
+**5b. Three verifiers in parallel** (tier: medium for all three) — pass `model: <medium>` and
+`QUARANTINED` on each.
 Each gets a **disjoint** evidence surface:
 
 | Agent | Evidence surface | Must not read |
@@ -251,7 +264,7 @@ node ${CLAUDE_PLUGIN_ROOT}/scripts/validate-payload.mjs <file> --key <owner.repo
 
 If the spot-check or community verification raised a deprecation or replacement flag, **pause and ask
 before writing a negative profile.** Then dispatch `groundtruth:meta-reconciler` (tier: strong — pass
-`model: <strong>`), which emits
+`model: <strong>`, and `QUARANTINED`), which emits
 `profile.json` — a single JSON object, never markdown. The renderer produces the prose sections
 from the JSON's `prose` fields; the reconciler never writes the report itself.
 

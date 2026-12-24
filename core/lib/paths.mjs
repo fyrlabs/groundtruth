@@ -3,9 +3,9 @@
 // The harness passes in plugin root / plugin data via environment; everything else is derived.
 // Nothing else in the codebase may hardcode a path.
 
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // core/lib/paths.mjs -> core/ -> <plugin root>
@@ -61,7 +61,45 @@ export function ensureStateRoot() {
 // concerned: it would load the clone's CLAUDE.md, AGENTS.md, and .claude/skills/** as instructions
 // the moment an agent read a file there. So clones go to a per-user cache instead.
 export function cloneRoot() {
-  return process.env.GROUNDTRUTH_CLONE_DIR || join(homedir(), '.cache', 'groundtruth', 'sources');
+  // Resolved, so a relative override means the same directory here as it does in the read guard.
+  if (process.env.GROUNDTRUTH_CLONE_DIR) return resolve(process.env.GROUNDTRUTH_CLONE_DIR);
+  return join(homedir(), '.cache', 'groundtruth', 'sources');
+}
+
+// The real path of something that may not exist yet: canonicalise the longest existing ancestor and
+// re-attach the rest. macOS reports /tmp as /private/tmp, so comparing raw strings would miss.
+function canonicalPath(target) {
+  const rest = [];
+  let current = resolve(target);
+  for (;;) {
+    try {
+      return join(realpathSync(current), ...rest);
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) return resolve(target);
+      rest.unshift(basename(current));
+      current = parent;
+    }
+  }
+}
+
+// Why the configured clone directory is unsafe, or null. Being outside the working directory is what
+// stops the host loading a clone's instruction files, and the location is configurable, so a clone
+// root inside the project would switch the main defence off without a word. The quarantine store is
+// checked too: it holds the instruction files themselves.
+export function cloneRootProblem(projects = [process.cwd(), process.env.CLAUDE_PROJECT_DIR]) {
+  const root = canonicalPath(cloneRoot());
+  const store = join(dirname(root), 'quarantine');
+  for (const project of projects.filter(Boolean)) {
+    const top = canonicalPath(project);
+    const inside = (p) => p === top || p.startsWith(top.endsWith(sep) ? top : top + sep);
+    if (inside(root) || inside(store)) {
+      return `clones would land in ${root}, inside the directory this session runs in (${top}), where the host ` +
+        'loads a repository\'s instruction files as its own. Start the session in a project folder that does not ' +
+        'contain it, or set GROUNDTRUTH_CLONE_DIR to a directory outside.';
+    }
+  }
+  return null;
 }
 
 export const paths = {

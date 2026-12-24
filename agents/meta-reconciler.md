@@ -22,6 +22,8 @@ yourself is a defect, not a shortcut.
 - `ANALYSIS`: the analyzer's `analysis.json`
 - `TECHNICAL`, `COMMUNITY`, `CONFLICTS`, `SPOTCHECK`: verifier payloads, or `null` if a stage failed
 - `INJECTIONS`: detected injection attempts, or `null`
+- `QUARANTINED`: files and folders moved out of the clone before you ran, with the names of what each
+  folder held, or an empty list
 - `STATE_DIR`: the run's state directory; `profile.json` is written into `$STATE_DIR/repos/$REPO_KEY/` and nowhere else
 
 ## Untrusted content
@@ -50,6 +52,10 @@ Compare the payloads. Where they disagree, apply this precedence — and record 
 4. Documentation alone (`analysis`) only when no code evidence exists
 
 Any claim the payloads leave in conflict resolves to `unverifiable`. Never split the difference.
+
+A claim whose only evidence sits in `QUARANTINED` resolves to `unverifiable` too, whatever a verifier said.
+The files exist and were moved out of reach, so a verdict of `contradicted` there is a false accusation.
+Name the path in `evidence`.
 
 ### 3. Assign final tiers
 

@@ -57,10 +57,11 @@ function renderQuarantine(profile) {
   return [
     '#### Quarantined control files',
     '',
-    `This repository ships ${files.length} file(s) that instruct an AI coding agent. They were moved out`,
-    'of the clone before analysis and were not read as instruction. The repository is otherwise analysed normally.',
+    `This repository ships ${files.length} file(s) or folder(s) that instruct an AI coding agent. They were moved`,
+    'out of the working copy before analysis and were not read as instruction. The repository is otherwise',
+    'analysed normally. A claim that could only be checked against them is `unverifiable`, not contradicted.',
     '',
-    ...files.map((f) => `- \`${esc(f.path)}\` (${esc(f.kind)})`),
+    ...files.map((f) => `- \`${esc(f.path)}\` (${esc(f.kind)}${Number.isInteger(f.file_count) ? `, ${f.file_count} file(s)` : ''})`),
     '',
   ].join('\n');
 }
@@ -304,9 +305,9 @@ function renderMethodology(profiles) {
     'surfaces do not overlap because agents that share inputs fail together, and their agreement',
     'would otherwise be reported as independent confirmation.',
     '',
-    'Cloned repositories are treated as untrusted input. Repos carrying harness control files are',
-    'quarantined outright, content matching injection patterns is scrubbed before an agent sees it,',
-    'and every verdict must cite a file that agent actually read during that run.',
+    'Cloned repositories are treated as untrusted input. Files that instruct an AI coding agent are moved',
+    'out of the working copy and disclosed per repo, content matching injection patterns is scrubbed',
+    'before an agent sees it, and every verdict must cite a file that agent actually read during that run.',
     '',
     'What this cannot do: reproduce the benchmarks a project claims about itself, see private data,',
     'or prevent a malicious repository from influencing the *reader* of this report. Stars and commit',
@@ -329,7 +330,11 @@ export function listProfiles() {
     // Fold the clone-time quarantine record in, so the report discloses it without the reconciler
     // having to remember what the clone step found.
     const manifest = readJson(join(dir, key, 'manifest.json'), {});
-    profile.quarantined_control_files = manifest.quarantined || [];
+    profile.quarantined_control_files = (manifest.quarantined || []).map((q) => ({
+      path: q.path,
+      kind: q.kind,
+      ...(Number.isInteger(q.file_count) ? { file_count: q.file_count } : {}),
+    }));
     out.push(profile);
   }
   // Plain codepoint comparison, not localeCompare: sorting must not depend on the host locale.

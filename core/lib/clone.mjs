@@ -1,26 +1,24 @@
 // Clone hardening. The only sanctioned way to fetch a repo.
 //
-// Repositories are hostile input. This refuses, before any agent runs:
-//   - trees carrying .claude/, CLAUDE.md, AGENTS.md, or GEMINI.md. Not for tidiness: the host
-//     harness auto-loads those as instructions the moment an agent Reads a file in the tree, so a
-//     hostile repo would otherwise be able to set its own rules (and pre-approve its own tools).
-//   - anything over the size or file caps, checked deterministically rather than by asking the
-//     model to be careful.
-//   - symlinks that resolve outside the clone.
-//
-// Clones land outside the project tree for the same reason: inside it, the repo is project
-// instructions by construction.
+// Repositories are hostile input. Before any agent runs, this:
+//   - quarantines .claude/, CLAUDE.md, AGENTS.md, GEMINI.md and their siblings: they are moved out of
+//     the working copy, recorded, and disclosed in the report. The repo is still analysed.
+//   - refuses anything over the size or file caps, checked deterministically rather than by asking
+//     the model to be careful.
+//   - refuses symlinks that resolve outside the clone.
+//   - refuses to clone at all into a directory inside the current project. The host loads instruction
+//     files from any directory under the one it runs in, so that placement is the actual boundary and
+//     quarantine is the second line behind it.
 
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
-import { paths, repoDir, repoKey, stateRoot } from './paths.mjs';
+import { cloneRootProblem, paths, repoDir, repoKey, stateRoot } from './paths.mjs';
 
 export const CAPS = {
   maxFiles: 40000,
   maxBytes: 512 * 1024 * 1024,
   maxFileBytes: 8 * 1024 * 1024,
-  maxDepth: 12,
 };
 
 // Nested instruction and config files. These are quarantined, not treated as disqualifying.
@@ -33,10 +31,21 @@ export const CAPS = {
 // tool useless on exactly the repos people want to check.
 //
 // So they are moved into a quarantine store outside the clone. The repo stays analysable, and no
-// instruction file remains reachable by an agent.
+// instruction file remains in the working copy. The committed copy is still in the clone's git objects.
 const CONTROL_FILES = new Set(['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', 'GEMINI.md', '.cursorrules', 'CLAUDE.local.json']);
 const CONTROL_DIRS = new Set(['.claude', '.gemini', '.cursor']);
 
+// Compared without case. On a case-insensitive volume, which is the default on a Mac, `claude.md` *is*
+// CLAUDE.md to anything that opens it, so an exact match let a one-letter change through.
+const folded = (names) => new Set([...names].map((n) => n.toLowerCase()));
+const CONTROL_FILE_NAMES = folded(CONTROL_FILES);
+const CONTROL_DIR_NAMES = folded(CONTROL_DIRS);
+const isControlFile = (name) => CONTROL_FILE_NAMES.has(name.toLowerCase());
+const isControlDir = (name) => CONTROL_DIR_NAMES.has(name.toLowerCase());
+
+// Not counted towards the size and file caps, because nothing here is the project's own source. They
+// are still searched for control files and escaping symlinks: skipping them outright left
+// vendor/x/CLAUDE.md and dist/AGENTS.md in the clone with no finding at all.
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'vendor', 'target', 'dist', 'build', '__pycache__', '.venv', 'venv']);
 
 function git(args, cwd) {
@@ -46,13 +55,16 @@ function git(args, cwd) {
 // collect() separates the two outcomes that were previously conflated in one `findings` array:
 // things that make a tree dangerous to read (injection surfaces) and things that merely make it
 // expensive (size). Quarantine the first, refuse the second.
+//
+// There is no depth limit. An earlier one stopped the walk at 12 levels without saying so, which hid
+// both a control file and any amount of content below that line. Real symlinks are never followed, so
+// the walk is bounded by the tree git already wrote to disk.
 export function inspectTree(root) {
   const findings = [];
   let files = 0;
   let bytes = 0;
 
-  const walk = (dir, depth) => {
-    if (depth > CAPS.maxDepth) return;
+  const walk = (dir, counted) => {
     let entries;
     try {
       entries = readdirSync(dir, { withFileTypes: true });
@@ -76,27 +88,28 @@ export function inspectTree(root) {
         // A symlink named CLAUDE.md or AGENTS.md is the same instruction surface whatever it points
         // at, and skipping it left the name in the clone with no finding at all.
         const leaf = entry.name;
-        if (CONTROL_FILES.has(leaf) || CONTROL_DIRS.has(leaf)) {
+        if (isControlFile(leaf) || isControlDir(leaf)) {
           findings.push({ kind: 'control-symlink', path: relative(root, full), quarantinable: true });
         }
         continue;
       }
       if (entry.isDirectory()) {
-        if (CONTROL_DIRS.has(entry.name)) {
+        if (isControlDir(entry.name)) {
           // Quarantinable like the files. .claude/skills/**/SKILL.md and .claude/agents/*.md are the
-        // highest-value injection targets there, so refusing the whole repository over them would
-        // exclude the very repos most worth checking while quarantining the harmless names.
-        findings.push({ kind: 'control-dir', path: relative(root, full), quarantinable: true });
+          // highest-value injection targets there, so refusing the whole repository over them would
+          // exclude the very repos most worth checking while quarantining the harmless names.
+          findings.push({ kind: 'control-dir', path: relative(root, full), quarantinable: true });
           continue;
         }
-        if (SKIP_DIRS.has(entry.name)) continue;
-        walk(full, depth + 1);
+        if (entry.name === '.git' && dir === root) continue;
+        walk(full, counted && !SKIP_DIRS.has(entry.name));
         continue;
       }
-      if (CONTROL_FILES.has(entry.name)) {
+      if (isControlFile(entry.name)) {
         findings.push({ kind: 'control-file', path: relative(root, full), quarantinable: true });
         continue;
       }
+      if (!counted) continue;
       files += 1;
       try {
         const size = lstatSync(full).size;
@@ -106,7 +119,7 @@ export function inspectTree(root) {
     }
   };
 
-  walk(root, 0);
+  walk(root, true);
 
   if (files > CAPS.maxFiles) findings.push({ kind: 'too-many-files', path: '.', count: files });
   if (bytes > CAPS.maxBytes) findings.push({ kind: 'tree-too-large', path: '.', count: bytes });
@@ -132,8 +145,32 @@ export function refusalMarkerPath(key) {
 
 // Move control files out of the clone rather than deleting them: the repo's own documentation is
 // evidence, and a report should be able to say what the project told its AI tools to do.
+// What a quarantined directory held, by name only. An agent asked to check "ships 3 skills" against a
+// repo whose skills lived in .claude/skills would otherwise count zero and call a true claim false.
+// Bounded, because a repository controls how many names there are.
+const MAX_LISTED = 200;
+function listFiles(dir, base) {
+  const out = [];
+  const visit = (current) => {
+    let entries;
+    try {
+      entries = readdirSync(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const full = join(current, entry.name);
+      if (entry.isDirectory()) visit(full);
+      else out.push(join(base, relative(dir, full)));
+    }
+  };
+  visit(dir);
+  return { files: out.slice(0, MAX_LISTED), file_count: out.length };
+}
+
 export function quarantineControls(root, key, findings) {
-  const targets = findings.filter((f) => f.quarantinable);
+  const targets = findings.filter((f) => f.quarantinable)
+    .map((f) => (f.kind === 'control-dir' ? { ...f, ...listFiles(join(root, f.path), f.path) } : f));
   if (!targets.length) return [];
 
   const store = quarantineRoot(key);
@@ -172,15 +209,16 @@ export function quarantineControls(root, key, findings) {
   return moved;
 }
 
-// How many control files the manifest says quarantine removed. Without a manifest nothing was
-// quarantined, so the allowance is zero rather than unknown — an unknown allowance would let a
-// damaged tree hide behind a missing record.
-function manifestQuarantineCount(key) {
+// What the manifest says quarantine removed from this exact commit. Without a manifest, or with one
+// written for another commit, nothing is excused: an unknown allowance would let a damaged tree hide
+// behind a missing record. The clone cache is shared between projects and state is not, so both cases
+// are ordinary.
+function recordedQuarantine(key, sha) {
   try {
-    const raw = readFileSync(join(paths.reposDir(), key, 'manifest.json'), 'utf8');
-    return JSON.parse(raw).quarantined?.length ?? 0;
+    const manifest = JSON.parse(readFileSync(join(paths.reposDir(), key, 'manifest.json'), 'utf8'));
+    return manifest.sha === sha && Array.isArray(manifest.quarantined) ? manifest.quarantined : [];
   } catch {
-    return 0;
+    return [];
   }
 }
 
@@ -189,19 +227,26 @@ function manifestQuarantineCount(key) {
 // the checkout is absent: reuse accepted that, a live run analysed a one-file fragment of a
 // twenty-two-file repository, and the pipeline reported success. `ls-files --deleted` is the only
 // plumbing-only way to tell an intact checkout from a partial one.
-export function missingTrackedFiles(root, quarantined = 0) {
+//
+// Matched by path, not by count. One quarantined .claude/ directory is many tracked files, so a count
+// could neither explain them nor notice that a different file had gone missing in their place.
+export function missingTrackedFiles(root, quarantinedPaths = []) {
   let deleted;
   try {
-    deleted = git(['ls-files', '--deleted'], root).split('\n').filter(Boolean).length;
+    deleted = git(['ls-files', '--deleted', '-z'], root).split('\0').filter(Boolean);
   } catch {
     return 0;
   }
-  return Math.max(0, deleted - quarantined);
+  const explained = (file) => quarantinedPaths.some((q) => file === q || file.startsWith(`${q}/`));
+  return deleted.filter((file) => !explained(file)).length;
 }
 
 export function cloneRepo(url, { force = false } = {}) {
   const key = repoKey(url);
   if (!key) return { key: null, ok: false, reason: `not a GitHub repo URL: ${url}` };
+
+  const misplaced = cloneRootProblem();
+  if (misplaced) return { key, ok: false, reason: misplaced };
 
   const root = repoDir(key);
 
@@ -235,13 +280,15 @@ export function cloneRepo(url, { force = false } = {}) {
       try {
         const sha = git(['rev-parse', 'HEAD'], root).trim();
         // A resolvable HEAD is not evidence of an intact working tree.
-        const quarantined = manifestQuarantineCount(key);
-        const missing = missingTrackedFiles(root, quarantined);
+        const quarantined = recordedQuarantine(key, sha);
+        const missing = missingTrackedFiles(root, quarantined.map((q) => q.path));
         if (missing > 0) {
           process.stderr.write(`re-clone     ${key} sha=${sha.slice(0, 12)} ${missing} tracked file(s) missing from the working tree\n`);
           rmSync(root, { recursive: true, force: true });
         } else {
-          return { key, ok: true, root, sha, reused: true, files: undefined, bytes: undefined, quarantined: [] };
+          // The record travels with the reuse. Returning an empty list here made the caller overwrite the
+          // manifest with "nothing quarantined", so the second visit to a repo lost the disclosure.
+          return { key, ok: true, root, sha, reused: true, files: undefined, bytes: undefined, quarantined };
         }
       } catch {
         rmSync(root, { recursive: true, force: true });
@@ -273,7 +320,7 @@ export function cloneRepo(url, { force = false } = {}) {
   const refusable = findings.filter((f) => !f.quarantinable);
 
   if (refusable.length) {
-    // Genuinely not analysable — size, depth, or file count. The reason names the actual finding kinds
+    // Genuinely not analysable — size, file count, or an escaping symlink. The reason names the actual finding kinds
     // rather than asserting "exceeds clone caps", which was simply false for a control-dir refusal.
     const reason = `tree exceeds clone caps (${[...new Set(refusable.map((f) => f.kind))].join(', ')})`;
     mkdirSync(dirname(markerPath), { recursive: true });

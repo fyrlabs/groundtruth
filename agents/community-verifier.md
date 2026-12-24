@@ -16,6 +16,8 @@ claims that cannot be settled by reading implementation logic.
 
 - `REPO_KEY`, `REPO_PATH`, `REPO_URL`
 - `ANALYSIS`: the analyzer's `analysis.json`
+- `QUARANTINED`: files and folders moved out of the clone before you ran, with the names of what each
+  folder held, or an empty list
 
 ## Your evidence surface — and only yours
 
@@ -72,6 +74,7 @@ the source URL; the reconciler pauses for human approval before any negative pro
 
 ## Rules
 
+- A claim that could only be settled by a path in `QUARANTINED` is `unverifiable`, never `contradicted`.
 - Never fabricate a count. A failed fetch yields `unverifiable`, never an estimate.
 - A README testimonial is `self-reported`, never evidence of community reception.
 - Official distribution is not third-party listing.

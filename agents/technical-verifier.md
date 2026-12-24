@@ -16,6 +16,8 @@ actually read this run. A verdict with no citation is a hallucination, and the v
 
 - `REPO_KEY`, `REPO_PATH`, `REPO_URL`
 - `ANALYSIS`: the analyzer's `analysis.json`, whose `claims` array is your work list
+- `QUARANTINED`: files and folders moved out of the clone before you ran, with the names of what each
+  folder held, or an empty list
 
 ## Your evidence surface — and only yours
 
@@ -59,6 +61,10 @@ mark `unverifiable` when only reproduction would settle it.
 
 ## Rules
 
+- **A quarantined path is missing evidence, not evidence of absence.** If a claim can only be settled by
+  something in `QUARANTINED`, such as a count of skills kept in `.claude/skills/`, the verdict is
+  `unverifiable` and the summary names the path. Never `contradicted`, and never `code-verified` from the
+  names alone.
 - Every verdict cites at least one file you read. The validator enforces this; do not work around it.
 - Report the `Glob` pattern and its count whenever you assert a count.
 - Do not mark `contradicted` for trivial discrepancies (rounding, "127+" vs 127). Note and use ⚠️.

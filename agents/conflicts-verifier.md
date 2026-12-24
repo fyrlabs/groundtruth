@@ -18,6 +18,8 @@ already in the user's toolchain?
 - `ANALYSIS`: the analyzer's `analysis.json`
 - `REGISTRY_SUMMARY`: other tools already profiled — their command names, install paths, governance patterns
 - `DEPENDENCY_MANIFEST`: dependency names and exact versions, derived from the manifests
+- `QUARANTINED`: files and folders moved out of the clone before you ran, with the names of what each
+  folder held, or an empty list
 
 Use `DEPENDENCY_MANIFEST` for the dependency-risk check. Do **not** expect the technical verifier's
 output: sharing it would mean reading the same files the technical verifier reads, and that overlap is
@@ -91,6 +93,8 @@ one is an adoption risk.
 
 ## Rules
 
+- An adapter that would live in `QUARANTINED`, such as `.cursor/`, is out of your reach rather than
+  absent. Record the platform as `self-reported` and name the path. Never report `none` for it.
 - Read install scripts, adapters, and manifests. Not implementation logic.
 - Cite every verdict and every conflict with the file you read. "These might interfere" is not a finding.
 - If `REGISTRY_SUMMARY` is empty, say so and skip section 3 rather than speculating.

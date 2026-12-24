@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { ensureStateRoot, paths } from '../core/lib/paths.mjs';
 import {
   emptyState, activeRunDir, loadState, saveState, startRun, nextStepFor, logError,
-  readPayload, setRepoStage, repoProgress, writeJson,
+  readJson, readPayload, setRepoStage, repoProgress, writeJson,
 } from '../core/lib/state.mjs';
 
 ensureStateRoot();
@@ -108,6 +108,18 @@ switch (cmd) {
       process.exit(1);
     }
     process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
+    break;
+  }
+
+  case 'manifest': {
+    // What the clone step recorded: the commit, and what quarantine removed. The orchestrator hands the
+    // quarantine list to the agents, so it needs a way to read it that is not a guessed file path.
+    const manifest = readJson(join(paths.reposDir(), String(rest[0] || ''), 'manifest.json'), null);
+    if (!rest[0] || !manifest) {
+      process.stderr.write(`no manifest for ${rest[0] || '(no repo given)'}\n`);
+      process.exit(1);
+    }
+    process.stdout.write(`${JSON.stringify(manifest, null, 2)}\n`);
     break;
   }
 
@@ -227,6 +239,6 @@ function writeManifest(key, record) {
     // treating the usage message as success. Two orchestrator steps were silently dead because of
     // this exit code.
     process.stderr.write(`unknown subcommand: ${cmd}\n`);
-    process.stderr.write('usage: state.mjs <show|start|approve|fail|stage|payload|progress|registry|record-manifest|record-models|finish|reset>\n');
+    process.stderr.write('usage: state.mjs <show|start|approve|fail|stage|payload|manifest|progress|registry|record-manifest|record-models|finish|reset>\n');
     process.exit(2);
 }

@@ -351,7 +351,7 @@ export function partialCloneTests({ test, assert }) {
   test('an intact checkout reports no missing tracked files', () => {
     const { tmp, root } = repoFixture();
     try {
-      assert.equal(missingTrackedFiles(root, 0), 0);
+      assert.equal(missingTrackedFiles(root), 0);
     } finally { rmSync(tmp, { recursive: true, force: true }); }
   });
 
@@ -361,7 +361,7 @@ export function partialCloneTests({ test, assert }) {
       for (const victim of ['README.md', 'src/a.txt', 'src/b.txt', 'src/c.txt']) rmSync(join(root, victim), { force: true });
       // Precondition: the checks reuse actually performs still pass.
       assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).length > 0, true);
-      assert.equal(missingTrackedFiles(root, 0), 4);
+      assert.equal(missingTrackedFiles(root), 4);
     } finally { rmSync(tmp, { recursive: true, force: true }); }
   });
 
@@ -370,18 +370,21 @@ export function partialCloneTests({ test, assert }) {
     try {
       rmSync(join(root, 'AGENTS.md'), { force: true });
       rmSync(join(root, 'README.md'), { force: true });
-      assert.equal(missingTrackedFiles(root, 0), 2, 'without the allowance both deletions are damage');
-      assert.equal(missingTrackedFiles(root, 2), 0, 'quarantine explains exactly one of them; README is still damage');
+      assert.equal(missingTrackedFiles(root), 2, 'without the allowance both deletions are damage');
+      assert.equal(missingTrackedFiles(root, ['AGENTS.md']), 1, 'quarantine explains one of them; README is still damage');
+      assert.equal(missingTrackedFiles(root, ['AGENTS.md', 'README.md']), 0, 'both are explained');
     } finally { rmSync(tmp, { recursive: true, force: true }); }
   });
 
-  test('a manifest allowance cannot mask a damaged tree beyond what it removed', () => {
+  test('a record of one quarantined path cannot excuse a different missing file', () => {
     const { tmp, root } = repoFixture();
     try {
       rmSync(join(root, 'AGENTS.md'), { force: true });
       rmSync(join(root, 'README.md'), { force: true });
       rmSync(join(root, 'src', 'a.txt'), { force: true });
-      assert.equal(missingTrackedFiles(root, 1), 2, 'an inflated allowance must not excuse real damage');
+      assert.equal(missingTrackedFiles(root, ['AGENTS.md']), 2, 'a quarantine record excused real damage');
+      assert.equal(missingTrackedFiles(root, ['src']), 2, 'a quarantined folder must explain only the files under it');
+      assert.equal(missingTrackedFiles(root, ['sr']), 3, 'a path prefix is not a folder');
     } finally { rmSync(tmp, { recursive: true, force: true }); }
   });
 
@@ -406,7 +409,7 @@ export function partialCloneTests({ test, assert }) {
     const { tmp, root } = repoFixture();
     try {
       rmSync(join(root, '.git'), { recursive: true, force: true });
-      assert.equal(missingTrackedFiles(root, 0), 0, 'no git means no evidence of damage, not evidence of integrity');
+      assert.equal(missingTrackedFiles(root), 0, 'no git means no evidence of damage, not evidence of integrity');
     } finally { rmSync(tmp, { recursive: true, force: true }); }
   });
 }
