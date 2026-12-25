@@ -5,6 +5,30 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.2] — 2026-12-25
+
+The guards no longer get in the way of other work. The first run of the plugin itself, on 24 December, finished and saved every result. It also showed that the command guard refused `git push` in any session that had the plugin, whether or not anything was being checked.
+
+### Fixed
+
+- **The hooks do nothing unless a check is running in that session.** This goes for the command, read and write guards, the scrubber, the logs and the hook that saves results. Other sessions are not affected, in the same project either.
+- **Work in a folder that happens to be called `groundtruth` is not mistaken for work in a clone.** Neither is a search that ends in `2>/dev/null`. The finished report can be copied out with `cp`.
+- **Changing folder no longer loses the run.** The scripts looked for it in the folder the shell was in and reported that no clone was recorded.
+- **The event log says what happened.** Each entry held the letters of a folder path in place of the command, the agent and the reason. Values that look like tokens are left out.
+- **A verifier cannot open another agent's saved results.** One searched the results folder in the first real run and saw another's verdict, while the report says their evidence does not overlap.
+- **A page that did not load cannot be cited.** Pages that answered with an error counted as opened.
+- **The provenance record no longer names a model that was only asked for.** `model` is what Claude Code reported the agent ran on, or `null`. What was set is in `model_configured`.
+
+### Changed
+
+- **When the guards stop.** They cover the session from the moment you give the command. They stop with the first message you send after the check is finished, or after half an hour in which nothing happened in it. `state.mjs finish` alone is not enough, because the session that runs it has read what the agents wrote about a repository nobody vetted. Until then your own `git push` is refused in that session, and the refusal says why.
+- **A refused command says that a check is running** and when that ends.
+
+### Security
+
+- **`git status && git push` is refused during a check.** Only the first git command of a line was looked at.
+- **During a check, the run's own record cannot be edited**, and a command is judged by the folder it runs in as well as by its text. `cd` into a clone followed by `rm` in the next command was not noticed.
+
 ## [0.4.1] — 2026-12-24
 
 The first version that should be able to finish a run as an installed plugin. In 0.4.0 and before, four separate faults each stopped it. They were found by playing the agents through a wrapper that calls the real scripts and hooks. A run of the plugin itself has still not been done.
