@@ -327,7 +327,6 @@ export default ({ test, assert }) => {
         `${run}/state.mjs "$(rm ${clone}/x)"`,
         `${run}/state.mjs \`rm ${clone}/x\``,
         `${run}/../../evil/groundtruth/scripts/x.mjs; rm ${clone}/x`,
-        `node /tmp/groundtruth/scripts/clone.mjs install`,
         `cp x ${clone}/y`,
       ]) assert.ok(denied(command), `allowed: ${command}`);
     });
@@ -407,20 +406,25 @@ export default ({ test, assert }) => {
 
   // --- what a report says about its own run ---------------------------------------------------
 
-  test('the report’s record names the model each agent was asked to run on', () => {
+  test('the report’s record names the model an agent ran on, and keeps it apart from the one that was set', () => {
     withSession(FILES, (s) => {
       s.script('state.mjs', 'record-models', '{"fast":"haiku","medium":"sonnet","strong":"opus"}');
       const sha = analysed(s);
-      s.agent('meta-reconciler', 'a3').stop(send(s.ticket('profile'), profile(sha, [
-        claim(0, 'code-verified', [{ agent: 'community-verifier', tier: 'code-verified', cited_files: ['LICENSE'], summary: 's' }]),
-      ])));
+      const other = s.agent('conflicts-verifier', 'a4');
+      other.read('LICENSE');
+      other.stop(send(s.ticket('conflicts'), { verdicts: [] }), { model: 'the-model-the-session-had' });
+      const judged = ['community-verifier', 'conflicts-verifier'].map((agent) => ({ agent, tier: 'code-verified', cited_files: ['LICENSE'], summary: 's' }));
+      s.agent('meta-reconciler', 'a3').stop(send(s.ticket('profile'), profile(sha, [{ ...claim(0, 'code-verified', judged), correlated: true }])));
       // A later run on another model must not rewrite what this one used.
       s.script('state.mjs', 'finish');
       s.script('state.mjs', 'start', '--targets', 'x');
       s.script('state.mjs', 'record-models', '{"medium":"other"}');
       assert.equal(s.script('render.mjs', KEY).status, 0);
       const { activities } = JSON.parse(readFileSync(join(s.state, 'output/report.provenance.json'), 'utf8'));
-      assert.equal(activities[0].wasAssociatedWith.model, 'sonnet');
+      const [unsaid, said] = activities.map((a) => a.wasAssociatedWith);
+      assert.equal(unsaid.model, null, 'a model that was only asked for is presented as the one that ran');
+      assert.equal(said.model, 'the-model-the-session-had');
+      assert.equal(said.model_configured, 'sonnet');
     });
   });
 

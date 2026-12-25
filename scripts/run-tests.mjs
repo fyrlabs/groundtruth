@@ -7,6 +7,10 @@ import { readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 
+// Run inside Claude Code, the scripts under test would take the developer's own session for one that is running a
+// check, and switch its guards on.
+delete process.env.CLAUDE_CODE_SESSION_ID;
+
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const filter = process.argv[2];
 

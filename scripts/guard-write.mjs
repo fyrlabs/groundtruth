@@ -7,11 +7,10 @@
 // is silently discarded by the next render, which is worse than a refused write.
 
 import { join, resolve, sep } from 'node:path';
-import { PLUGIN_ROOT } from './hook-lib.mjs';
-import { allow, cloneRoot, deny, logEvent, readStdin, stateRoot, toolInputPath } from './hook-lib.mjs';
+import { PLUGIN_ROOT, allow, cloneRoot, deny, enter, logEvent, stateRoot, toolInputPath } from './hook-lib.mjs';
 import { canonical, contains, relativeTo } from './hook-paths.mjs';
 
-const { tool_input: input = {} } = await readStdin();
+const { tool_input: input = {} } = await enter();
 const target = String(toolInputPath(input) || '');
 if (!target) allow();
 
@@ -53,8 +52,16 @@ if (rel === 'output') {
     'silently lose it.');
 }
 
+// What says that a run is going on, and which results it is waiting for. The scripts write both.
+if (rel === 'runs' || rel === 'tickets') {
+  logEvent('write-denied-state', { path: absolute });
+  deny('Blocked: this is the record of the check that is running, and only its own scripts write it. An edit by ' +
+    'hand could mark work as done that was not. Use scripts/state.mjs.');
+}
+
 const clone = cloneRoot();
-if (inPath(clone, absolute)) {
+// The folder around the default clones as well: it holds the quarantine store and the list of guarded sessions.
+if (inPath(clone, absolute) || inPath(join(home, '.cache', 'groundtruth'), absolute)) {
   logEvent('write-denied-clone', { path: absolute });
   deny('Blocked: clones are read-only. Mutating a clone mid-run means two agents can read different ' +
     'bytes of the same file, and the profile would claim a commit that was never analysed. ' +

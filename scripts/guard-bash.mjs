@@ -10,10 +10,12 @@
 // command *text*, so the same program invoked differently escapes them. That is precisely why this
 // exists alongside them rather than instead of them.
 
-import { resolve } from 'node:path';
-import { PLUGIN_ROOT, allow, cloneRoot, deny, logEvent, readStdin } from './hook-lib.mjs';
+import { homedir } from 'node:os';
+import { join, resolve, sep } from 'node:path';
+import { PLUGIN_ROOT, allow, cloneRoot, deny, enter, logEvent, stateRoot } from './hook-lib.mjs';
+import { canonical, contains } from './hook-paths.mjs';
 
-const { tool_input: input = {} } = await readStdin();
+const { tool_input: input = {}, cwd = process.cwd() } = await enter();
 const command = String(input.command || '');
 if (!command) allow();
 
@@ -51,7 +53,7 @@ const SECRET_PATTERNS = [
 
 for (const { re, why } of SECRET_PATTERNS) {
   if (re.test(command)) {
-    logEvent('bash-denied', { command: command.slice(0, 200), why });
+    logEvent('bash-denied', { command, why });
     deny(`Blocked: ${why}. Groundtruth clones and inspects repositories it does not control, so a ` +
       'prompt-injected agent must not be able to fetch and run remote code, read the user\'s ' +
       'credentials, or erase their files. If this command is genuinely needed, run it yourself ' +
@@ -59,37 +61,54 @@ for (const { re, why } of SECRET_PATTERNS) {
   }
 }
 
-// Writing outside the pipeline's own state, or into a clone, breaks the read-only invariant the
-// analysis depends on.
-const clone = cloneRoot();
-// The configured clone root, which is not necessarily under ~/.cache. The previous revision matched
-// only the literal `.cache/groundtruth` plus a loose `groundtruth/` guess, so with GROUNDTRUTH_CLONE_DIR
-// set anywhere else — the documented way to run this, and what the live runs used — `cp x <clone>/y`
-// and `2>> <clone>/log` were allowed. The comment below claimed the directory was configurable; it was
-// not. Read the real root rather than guessing at its shape.
-function escapeRegExp(text) {
-  return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-const CONFIGURED_ROOT = cloneRoot();
-const CONFIGURED_PATH = new RegExp(escapeRegExp(CONFIGURED_ROOT) + '(?:[/\\\\]|$)', 'i');
-
 // One of this plugin's own scripts, run plainly: `node <plugin>/scripts/x.mjs` and arguments, nothing chained,
-// piped, substituted or redirected. The plugin is installed under a folder called groundtruth, so the pattern
-// below took every such command for one that touches a clone, and then an address containing the word `install`
-// or ending in `.git` was enough to refuse the clone step itself. A line break ends a command, so none is allowed.
+// piped, substituted or redirected. These scripts are what touches the clones, and an address containing the word
+// `install` or ending in `.git` was once enough to refuse the clone step itself. A line break ends a command, so
+// none is allowed.
+const escapeRegExp = (text) => String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const PLUGIN_ROOTS = [PLUGIN_ROOT, process.env.CLAUDE_PLUGIN_ROOT && resolve(process.env.CLAUDE_PLUGIN_ROOT)].filter(Boolean);
-const OWN_SCRIPT = new RegExp(`^ *node +(["']?)(?:${PLUGIN_ROOTS.map(escapeRegExp).join('|')})/scripts/[a-z-]+\\.mjs\\1` +
-  `(?: +(?:'[^'\\n]*'|"[^"$\`\\\\\\n]*"|[^\\s'"\`$;&|<>()\\\\]+))*(?: +2>&1)? *$`);
+const PLAIN_WORDS = `(?: +(?:'[^'\\n]*'|"[^"$\`\\\\\\n]*"|[^\\s'"\`$;&|<>()\\\\]+))*`;
+const OWN_SCRIPT = new RegExp(`^ *node +(["']?)(?:${PLUGIN_ROOTS.map(escapeRegExp).join('|')})/scripts/[a-z-]+\\.mjs\\1${PLAIN_WORDS}(?: +2>&1)? *$`);
 const ownScript = OWN_SCRIPT.test(command);
 
-const GROUNDTRUTH_PATH = /(?:\.cache\/groundtruth|groundtruth[\w.-]*(?:\/|$))/;
+// Which folders a command reaches. Spelling matters in both directions. Matching any path with `groundtruth` in it
+// refused work in a project of that name and in this plugin's own source. Matching only the configured path, as an
+// earlier revision did, let `git -C ~/.cache/groundtruth/... pull` through. So every word is resolved to the file it
+// names, from the shell's folder and from any folder the command itself moves to.
+const HOME = homedir();
+const known = { HOME, GROUNDTRUTH_CLONE_DIR: process.env.GROUNDTRUTH_CLONE_DIR, GROUNDTRUTH_STATE_DIR: process.env.GROUNDTRUTH_STATE_DIR };
+const expanded = Object.entries(known).reduce((text, [name, value]) => (value
+  ? text.replace(new RegExp(`\\$(?:${name}\\b|\\{${name}\\})`, 'g'), () => value)
+  : text), command).replace(/(^|[\s"'`(=|;&:<>])~(?=\/|$|[\s"'`;|&)])/g, (_, before) => before + HOME);
+const words = [...new Set(expanded.split(/[\s;|&<>()='"`\\]+/).filter(Boolean))];
+const bases = [canonical(cwd)];
+let at = bases[0];
+for (const [, target] of expanded.matchAll(/(?:\b(?:cd|pushd)\s+(?:-\S*\s+)*|\s-C\s*|--(?:git-dir|work-tree|directory)[\s=]+)["']?([^\s"';&|)]+)/g)) {
+  at = resolve(at, target);
+  bases.push(at, resolve(bases[0], target));
+}
+// A command built to be too large to look at counts as reaching everything. Left to run out of time, this hook would
+// let it through. Looking up a path takes as long as the path is deep, hence the lengths.
+const tooLarge = bases.reduce((sum, base) => sum + base.length, 0) * words.length > 2e6;
+const named = tooLarge ? [] : [...new Set([...bases, ...bases.flatMap((base) => words.map((word) => resolve(base, word)))])].map(canonical);
+const within = (root, path) => path === root || path.startsWith(root + sep);
+const DESTROYS = /\b(?:rm|mv|chmod|chown|shred)\b/;
+function reaches(folder) {
+  if (tooLarge) return true;
+  const root = canonical(folder);
+  // The text as well, for a path inside quotes with a space in it, or on a volume that ignores capitals.
+  if ([folder, root].some((r) => new RegExp(`${escapeRegExp(r)}(?![\\w.-])`, 'i').test(expanded))) return true;
+  if (named.some((path) => within(root, path))) return true;
+  // `rm -rf` on a folder that holds it. Not the folder the shell is in, which holds the state of every run and is
+  // where ordinary work happens. The home folder and above are covered by the patterns above and below.
+  return DESTROYS.test(command) && named.some((path) => within(path, root) && !within(path, canonical(HOME)) && path !== bases[0]);
+}
 
-// Detect a clone path from the command text itself, not only from the configured root. The clone
-// directory is configurable and a previous version may have written elsewhere; matching the literal
-// configured path missed every `git -C ~/.cache/groundtruth/... pull` and let it through.
-const touchesClone = !ownScript && (CONFIGURED_PATH.test(command) || GROUNDTRUTH_PATH.test(command) ||
-  /(?:-C|--git-dir|--work-tree)[\s"'=]+[^\s"']*groundtruth/i.test(command));
+// The clones, the quarantine store and the record of which sessions are guarded all sit in the last one. The two
+// patterns are for a folder reached through a variable this hook cannot see into.
+const OURS = join(HOME, '.cache', 'groundtruth');
+const touchesClone = !ownScript && (reaches(cloneRoot()) || reaches(OURS) ||
+  /\.cache\/groundtruth(?![\w.-])|\$(?:\w+|\{\w+\})["']?\/groundtruth(?![\w.-])/i.test(command));
 
 // Redirects: `>`, `>>` and `n>`, but not `2>&1` or `&>`, which duplicate a descriptor rather than write
 // a file, and not `->` or `=>`. The previous pattern required a digit before the `>`, so `echo x > <file>`
@@ -101,15 +120,30 @@ const touchesClone = !ownScript && (CONFIGURED_PATH.test(command) || GROUNDTRUTH
 // The character before the `>` must not be a letter or underscore, so `a>b` in code is not a
 // redirect, and not `=` or `-`, so `=>` and `->` are not redirects. A digit is allowed, because
 // `2>>file` is a file-descriptor-numbered append and does write.
+// Output thrown away is not a write, and `2>/dev/null` on a search is as common as the search.
 const REDIRECT = /(?:^|[^A-Za-z_>=-])>{1,2}\s*(?![-=&])\S/;
 const MUTATOR = /\b(?:rm|mv|cp|chmod|chown|ln|mkdir|tee|dd|install|touch|truncate|shred)\b|\bsed\s+-i/;
 const MUTATING = new RegExp(`${MUTATOR.source}|[^\\n]*${REDIRECT.source}`);
+const writing = command.replace(/(?:\b[0-9]|&)?>{1,2}\s*\/dev\/null(?=$|[\s;|&)])/g, ' ');
 
-if (touchesClone && MUTATING.test(command)) {
-  logEvent('bash-denied-clone-write', { command: command.slice(0, 200) });
+if (touchesClone && MUTATING.test(writing)) {
+  logEvent('bash-denied-clone-write', { command });
   deny('Blocked: clones are read-only for the analysis. Two agents reading a tree that one of them ' +
     'is mutating will read different bytes of the same file and produce contradictory profiles, and ' +
     'the profile would claim a commit that was never analysed. Re-clone with scripts/clone.mjs.');
+}
+
+// The run's own folder: its status, the tickets, the saved results. Copying something out of it, like the finished
+// report, is the one thing a shell command has to do there.
+const args = expanded.trim().split(/ +/).map((word) => word.replace(/^(["'])(.*)\1$/, '$2'));
+const destination = args.at(-1);
+const copiesOut = new RegExp(`^ *cp${PLAIN_WORDS} *$`).test(expanded) && !args.some((a) => /^(?:-\w*t|--t)/.test(a)) &&
+  ![stateRoot(), cloneRoot(), OURS].some((root) => contains(root, resolve(cwd, destination)));
+const touchesState = !ownScript && !copiesOut && reaches(stateRoot());
+if (touchesState && MUTATING.test(writing)) {
+  logEvent('bash-denied-state-write', { command });
+  deny('Blocked: this folder holds the state of the check that is running, and only its own scripts write there. An ' +
+    'edit by hand could mark work as done that was not. To take the report elsewhere, use one plain `cp` command.');
 }
 
 // Writes into system or user configuration paths, whichever shell form is used. The previous
@@ -118,8 +152,8 @@ if (touchesClone && MUTATING.test(command)) {
 // writes a real file, and requiring a leading space before the path let `echo x >/etc/passwd` through.
 const SYSTEM_WRITE = /(?:^|[\s"'`>|;&(])(?:~|\$HOME|\$\{HOME\}|\/etc|\/usr|\/bin|\/sbin|\/opt|\/private\/etc|\/var|\/root|\/Users)(?:\/|$)/;
 const WRITE_VERB = /\b(?:rm|mv|cp|chmod|chown|ln|mkdir|tee|dd|install|touch|chmod)\b|(?:^|[\s])[>]\s*\S|(?:^|[\s])>>?\s*\S/;
-if (!ownScript && SYSTEM_WRITE.test(command) && WRITE_VERB.test(command)) {
-  logEvent('bash-denied-system-write', { command: command.slice(0, 200) });
+if (!ownScript && SYSTEM_WRITE.test(command) && WRITE_VERB.test(writing)) {
+  logEvent('bash-denied-system-write', { command });
   deny('Blocked: this writes to a system or user configuration path. Groundtruth clones and reads ' +
     'repositories; it has no reason to modify the user\'s machine, and an agent processing ' +
     'untrusted repositories is exactly who should not be able to.');
@@ -131,10 +165,12 @@ if (!ownScript && SYSTEM_WRITE.test(command) && WRITE_VERB.test(command)) {
 // more than push/pull: `git config core.pager` is arbitrary code execution, and `checkout`/`reset`/
 // `clean` move the tree under the analyzers so two agents read different bytes of one file.
 const GIT_READONLY = /^(?:log|show|rev-parse|ls-files|ls-tree|cat-file|describe|status|diff|blame|grep|shortlog|rev-list|for-each-ref|var|count-objects)$/;
-if (!ownScript && /\bgit\b/.test(command) && (touchesClone || /\bpush\b|\bset-url\b/.test(command))) {
+// Every command in the line, not only the first: `git status && git push` used to pass on the strength of `status`.
+for (const part of ownScript ? [] : command.split(/[;&|\n`(]+/)) {
+  if (!/\bgit\b/.test(part) || !(touchesClone || touchesState || /\bpush\b|\bset-url\b/.test(command))) continue;
   // Skip global options and their arguments; `-C <path>` consumes the path, so the token after it
   // is not the subcommand.
-  const tokens = command.split(/\s+/).filter(Boolean);
+  const tokens = part.split(/\s+/).filter(Boolean);
   let i = tokens.indexOf('git') + 1;
   while (i < tokens.length) {
     const t = tokens[i];
@@ -144,7 +180,7 @@ if (!ownScript && /\bgit\b/.test(command) && (touchesClone || /\bpush\b|\bset-ur
   }
   const subcommand = tokens[i] || '';
   if (!GIT_READONLY.test(subcommand)) {
-    logEvent('bash-denied-git', { command: command.slice(0, 200) });
+    logEvent('bash-denied-git', { command });
     deny('Blocked: use scripts/clone.mjs and scripts/drift.mjs for git operations. They clone shallow ' +
       'and read the remote with ls-remote, which needs no credentials — a `git pull` on an untrusted ' +
       'checkout runs with the user\'s real Git identity, and `git push` or `set-url` would redirect a ' +
@@ -154,7 +190,7 @@ if (!ownScript && /\bgit\b/.test(command) && (touchesClone || /\bpush\b|\bset-ur
 
 // Credentials in the environment, in case a future agent improvises a curl.
 if (/\b(?:ANTHROPIC|OPENAI|GITHUB|GH|AWS|NPM)_[A-Z_]*(?:TOKEN|KEY|SECRET|PASSWORD)\b/.test(command)) {
-  logEvent('bash-denied-env-secret', { command: command.slice(0, 200) });
+  logEvent('bash-denied-env-secret', { command });
   deny('Blocked: this references an API token from the environment. Groundtruth must not transmit ' +
     'the user\'s credentials anywhere, including as part of a verification fetch.');
 }

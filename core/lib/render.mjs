@@ -480,8 +480,8 @@ export function renderReport({ keys = null, now = new Date() } = {}) {
     '## Provenance',
     '',
     'This report is rendered from `profile.json` files. The machine-readable provenance record —',
-    'every claim, its cited files and pages, the agents that adjudicated it, and the model the run asked',
-    'for each agent, where that was recorded — lives in `report.provenance.json` alongside this file.',
+    'every claim, its cited files and pages, the agents that adjudicated it, and the model each one ran on,',
+    'where Claude Code reported it — lives in `report.provenance.json` alongside this file.',
     '',
   ].join('\n');
 
@@ -492,9 +492,11 @@ export function renderReport({ keys = null, now = new Date() } = {}) {
   return { path: reportPath(), repos: profiles.length };
 }
 
-// Null when the run recorded none. Never filled in with the default, which may not be what was used.
-function requestedModel(key, agent) {
-  return readRepoStage(key)[AGENT_STAGES[agent]]?.model ?? null;
+// `model` is what the host said the agent ran on, and null when it did not say. Never filled in with what was asked
+// for, which is a separate field, because a session can run something else.
+function modelsFor(key, agent) {
+  const stage = readRepoStage(key)[AGENT_STAGES[agent]];
+  return { model: stage?.ran_on ?? null, model_configured: stage?.model ?? null };
 }
 
 // W3C PROV-O shaped, so a reader can mechanically audit every tier rather than trusting a symbol.
@@ -514,14 +516,15 @@ export function buildProvenance(profiles, now = new Date()) {
       id: `${p.repo.key}/claim/${i}/verify/${v.agent}`,
       type: 'Verification',
       used: [...(v.cited_files || []).map((f) => `${p.repo.key}/file/${f}`), ...(v.cited_urls || [])],
-      wasAssociatedWith: { agent: v.agent, model: requestedModel(p.repo.key, v.agent), tier: v.tier, summary: v.summary || '' },
+      wasAssociatedWith: { agent: v.agent, ...modelsFor(p.repo.key, v.agent), tier: v.tier, summary: v.summary || '' },
     })))),
     agents: [...new Set(profiles.flatMap((p) => p.claims.flatMap((c) => (c.verdicts || []).map((v) => v.agent))))].map((name) => ({ id: name, type: 'Agent' })),
   invalidated: profiles.flatMap((p) => p.claims.map((c, i) => c.tier === 'contradicted'
     ? { id: `${p.repo.key}/claim/${i}`, type: 'Invalidation', reason: c.evidence }
     : null).filter(Boolean)),
     entities_note: 'File entities are addressed as <repo>/file/<clone-relative path>; resolve against the recorded commit SHA. ' +
-      '`model` is what the run asked for when it dispatched the agent, or null if that was not recorded.',
+      '`model` is what Claude Code reported the agent ran on, or null if it did not say. `model_configured` is what was set ' +
+      'for that agent, which is not proof that it was used.',
     wasRevisionOf: profiles.map((p) => ({
       subject: p.repo.key,
       object: `${p.repo.key}@${p.repo.sha || 'unknown'}`,

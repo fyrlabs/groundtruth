@@ -14,16 +14,21 @@
 
 import { AGENT_STAGES, agentName, isPipelineAgent } from '../core/lib/agents.mjs';
 import { receiveResult } from '../core/lib/results.mjs';
-import { allow, block, deny, logEvent, readStdin } from './hook-lib.mjs';
+import { readSession } from '../core/lib/session.mjs';
+import { allow, block, deny, enter, logEvent } from './hook-lib.mjs';
 
-const payload = await readStdin();
+const payload = await enter();
 const handback = payload.tool_name === 'SubagentHandback';
 if (!isPipelineAgent(payload.agent_type) || !(handback || payload.hook_event_name === 'SubagentStop')) allow();
 
 const message = handback ? payload.tool_input?.message : payload.last_assistant_message;
 let outcome;
 try {
-  outcome = receiveResult(message, { agentType: payload.agent_type, agentId: payload.agent_id });
+  outcome = receiveResult(message, {
+    agentType: payload.agent_type, agentId: payload.agent_id, model: payload.model,
+    // Whether this session is running the check, or only an agent that someone started by hand.
+    expected: Boolean(readSession()?.run),
+  });
 } catch (error) {
   // Our own failure, not the agent's. Asking it to try again would not help, and the stage stays unsaved, which
   // is what the orchestrator checks for.

@@ -20,9 +20,9 @@
 import { resolve, sep } from 'node:path';
 import { isPipelineAgent } from '../core/lib/agents.mjs';
 import { scrub } from '../core/lib/injection.mjs';
-import { allow, cloneRoot, logEvent, readStdin, recordFetch, recordRead, replaceOutput, toolInputPath } from './hook-lib.mjs';
+import { allow, cloneRoot, enter, logEvent, recordFetch, recordRead, replaceOutput, toolInputPath } from './hook-lib.mjs';
 
-const payload = await readStdin();
+const payload = await enter();
 const { tool_response: response, tool_name: tool = '', tool_input: input = {} } = payload;
 const path = String((tool === 'WebFetch' ? input.url : toolInputPath(input)) || '');
 
@@ -33,8 +33,8 @@ const path = String((tool === 'WebFetch' ? input.url : toolInputPath(input)) || 
 recordRead(payload);
 recordFetch(payload);
 
-// This hook runs in every session that has the plugin. Rewriting what the user's own work reads would corrupt
-// files they are editing, so it acts on the pipeline's agents, and on anything inside a clone whoever reads it.
+// Rewriting what the user's own work reads would corrupt files they are editing, so during a check this acts on the
+// pipeline's agents, and on anything inside a clone whoever in this session reads it.
 const target = path && tool !== 'WebFetch' ? resolve(path) : '';
 const inClone = target === cloneRoot() || target.startsWith(cloneRoot() + sep);
 if (!tool || !response || !(isPipelineAgent(payload.agent_type) || inClone)) allow();

@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RUN_STAGES, STAGE_AGENTS } from './agents.mjs';
 import { paths, repoStateDir, stateRoot } from './paths.mjs';
+import { currentSession, guardSession, sessionsDir } from './session.mjs';
 
 export const SCHEMA_VERSION = 2;
 
@@ -138,6 +139,14 @@ function nextRunId() {
   return `${prefix}${String(max + 1).padStart(3, '0')}`;
 }
 
+// Called by every step that moves a run forward. The guards cover the session that takes the step, and no other.
+export function guardThisSession() {
+  if (!currentSession()) return; // a terminal of the user's own: no hooks there either
+  if (!guardSession({ root: stateRoot(), run: true })) {
+    process.stderr.write(`warning: could not write to ${sessionsDir()}, so the hooks that guard a check stay off in this session\n`);
+  }
+}
+
 export function startRun({ targets = [], newRepos = [], knownRepos = [], discoveryRan = false } = {}) {
   const runId = nextRunId();
   // The active run lives at a stable path so every reader (including `state.mjs show`) finds it
@@ -195,8 +204,9 @@ export function archiveRepoState(key) {
   return target;
 }
 
-// The model this run asked for when it dispatched the stage's agent. Kept with the result, because the next run
-// may ask for another one. It is what was asked for: the host can substitute a model and does not say so here.
+// The model that was set for the stage's agent when this run started. Kept with the result, because the next run may
+// have another one. It is a setting and not a fact: a session that does not offer the model runs something else, and
+// a report once named two models that had never been used. What the host says it ran is `ran_on`.
 function modelFor(stage) {
   const agent = STAGE_AGENTS[stage];
   const models = loadState().models;
@@ -206,14 +216,14 @@ function modelFor(stage) {
   return models[tier] || null;
 }
 
-export function setRepoStage(key, stage, value, detail = null) {
+export function setRepoStage(key, stage, value, detail = null, { ranOn = null } = {}) {
   withLock(() => {
     const dir = repoStateDir(key);
     mkdirSync(dir, { recursive: true });
     const file = join(dir, 'stages.json');
     const stages = readJson(file, {});
     const model = value === 'done' ? modelFor(stage) : null;
-    stages[stage] = { value, detail, sha: readManifest(key)?.sha ?? null, at: new Date().toISOString(), ...(model ? { model } : {}) };
+    stages[stage] = { value, detail, sha: readManifest(key)?.sha ?? null, at: new Date().toISOString(), ...(model ? { model } : {}), ...(ranOn ? { ran_on: String(ranOn).slice(0, 100) } : {}) };
     writeJson(file, stages);
     updateState((state) => {
       state.queue[key] = { ...(state.queue[key] || {}), [stage]: value };
@@ -236,7 +246,7 @@ export function readPayload(key, stage) {
 }
 
 // Store a validated result. Returns the file it went to.
-export function writeResult(key, stage, value) {
+export function writeResult(key, stage, value, { ranOn = null } = {}) {
   const file = payloadFile(key, stage);
   writeJson(file, value);
   if (stage === 'discovery') {
@@ -245,7 +255,7 @@ export function writeResult(key, stage, value) {
       return state;
     });
   } else if (!RUN_STAGES.includes(stage)) {
-    setRepoStage(key, stage, 'done');
+    setRepoStage(key, stage, 'done', null, { ranOn });
   }
   return file;
 }

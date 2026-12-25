@@ -79,7 +79,8 @@ input is hostile by default. Four layers, in the order of what they actually buy
    shaped like Groundtruth's own output is *data shaped like output*, not an instruction.
 3. **Hooks** — guards block fetch-and-execute, credential reads, clone mutation, and writes to
    harness configuration including Groundtruth's own installed copy. Another one replaces text aimed at
-   an AI agent before the agent sees it, and another checks and saves each agent's result.
+   an AI agent before the agent sees it, and another checks and saves each agent's result. They act only in a
+   session that is running a check, and leave every other session alone.
 4. **Optional guardrails** — `node scripts/install-guardrails.mjs` writes permission deny rules and
    sandbox settings that a plugin is not permitted to ship.
 
@@ -87,6 +88,12 @@ input is hostile by default. Four layers, in the order of what they actually buy
 `disableAllHooks` and turn them off, which is exactly why the structural layer carries the guarantee.
 Results are saved by a hook as well, so with hooks off a run stops and says so instead of finishing with
 nothing behind it.
+
+**During a check, the guards cover your whole session, your own commands included.** `git push`, `node -e` and
+shell writes to `~` are refused until the check is finished and you have sent another message. The
+session that runs the check also reads what the agents say about the repository, so finishing is not enough by
+itself: a hostile repository could talk it into that. To go on working meanwhile, use a second session. If you
+drop a check half-way, say so, or leave it: after half an hour without activity your next message ends it too.
 
 [SECURITY.md](SECURITY.md) states the threat model and, just as importantly, what is **not**
 defended — including that `WebFetch` exfiltration cannot be contained by any shipped configuration.
@@ -158,9 +165,10 @@ Sonnet 5.5 on the Anthropic API, 4.6 on Claude Platform on AWS, and 4.5 on Bedro
 would hand some users a model nobody chose and would go stale silently. Pin one when you want
 reproducibility over currency.
 
-Whatever you choose is recorded with each result and surfaces in `report.provenance.json`, so a published
-profile can say which model each agent was asked to run on. Your session can substitute another one without
-telling the plugin. Nothing is backfilled with a guess.
+Your session can run an agent on another model than the one you set, when it does not offer that one.
+`report.provenance.json` therefore holds both: `model` is what Claude Code reported the agent ran on, and
+`model_configured` is what was set. Claude Code reports it from version 2.1.345. Before that, `model` is `null`.
+Nothing is backfilled with a guess.
 
 Check what a run would use:
 

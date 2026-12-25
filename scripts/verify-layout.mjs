@@ -354,11 +354,24 @@ check('the hooks that save results and record evidence are registered for what t
     return hit && h.hooks.some((x) => x.command.includes(`/scripts/${script}`));
   });
   const needed = [['SubagentStop', 'groundtruth:analyzer', 'save-result.mjs'], ['PreToolUse', 'SubagentHandback', 'save-result.mjs'],
-    ...['Read', 'Grep', 'Glob', 'WebFetch'].map((t) => ['PostToolUse', t, 'scrub-read.mjs'])];
+    ...['Read', 'Grep', 'Glob', 'WebFetch'].map((t) => ['PostToolUse', t, 'scrub-read.mjs']),
+    // What turns the guards on and off. Without the second one a session stays guarded for half a day.
+    ['PreToolUse', 'Skill', 'run-scope.mjs'], ['UserPromptSubmit', '', 'run-scope.mjs'], ['SubagentStart', 'groundtruth:analyzer', 'run-scope.mjs']];
   const missing = needed.filter((n) => !runs(...n));
   if (missing.length) throw new Error(missing.map(([e, s, f]) => `${f} does not run on ${e} for ${s}`).join('; '));
   if (runs('SubagentStop', 'Explore', 'save-result.mjs')) throw new Error('save-result.mjs also runs for agents that are not ours');
   return `${needed.length} registrations`;
+});
+
+check('no hook acts in a session that runs no check', () => {
+  // The host runs these in every session that has the plugin. Four releases refused `git push` in all of them.
+  const { hooks } = JSON.parse(readFileSync(join(ROOT, 'hooks/hooks.json'), 'utf8'));
+  const scripts = [...new Set(Object.values(hooks).flat().flatMap((h) => h.hooks.map((x) => /\/scripts\/([\w-]+\.mjs)/.exec(x.command)?.[1])))];
+  for (const name of scripts.filter((s) => s !== 'run-scope.mjs')) {
+    const code = readFileSync(join(ROOT, 'scripts', name), 'utf8').split('\n').filter((l) => l.trim() && !/^\s*(?:\/\/|#!|import\b)/.test(l));
+    if (!/^const .* = await enter\(\);$/.test(code[0] ?? '')) throw new Error(`${name} does something before it asks enter() whether this session is running a check`);
+  }
+  return `${scripts.length} hook scripts`;
 });
 
 check('the orchestrator takes out a ticket for every stage and saves nothing itself', () => {

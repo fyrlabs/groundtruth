@@ -61,7 +61,7 @@ const openTicket = (value) => {
 
 // Returns { status, errors? } where status is saved, rejected (the agent may correct it), failed (it may not
 // any more), needs-approval, or ignored (nothing here is ours to keep).
-export function receiveResult(message, { agentType, agentId }) {
+export function receiveResult(message, { agentType, agentId, model = null, expected = true }) {
   const agent = agentName(agentType);
   const seatPath = seatFile(agentId || `${agent}:${digest(message)}`);
   const seat = readJson(seatPath, { rejections: 0, closed: false });
@@ -70,7 +70,8 @@ export function receiveResult(message, { agentType, agentId }) {
 
   // The host reports the end of an agent again after its result was delivered. That is not a second result.
   if (seat.closed && !open.length) return { status: 'ignored' };
-  if (!results.length && ['IDLE', 'COMPLETE'].includes(loadState().status)) return { status: 'ignored' };
+  // Nor is anything owed by an agent started outside a run, also when another session has one in this project.
+  if (!results.length && (!expected || ['IDLE', 'COMPLETE'].includes(loadState().status))) return { status: 'ignored' };
 
   const close = () => writeJson(seatPath, { ...seat, closed: true });
   const reject = (errors, record = null) => {
@@ -115,7 +116,7 @@ export function receiveResult(message, { agentType, agentId }) {
   if (!checked.ok) return reject(checked.errors, record);
 
   return withLock(() => {
-    writeResult(key, stage, payload);
+    writeResult(key, stage, payload, { ranOn: model });
     writeJson(ticketFile(ticket), { ...record, used: true, used_at: new Date().toISOString() });
     close();
     return { status: 'saved', key, stage };

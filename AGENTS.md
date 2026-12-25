@@ -29,6 +29,9 @@ set of repositories, re-checked only where the commit changed. Everything else s
 - **Test hooks with what the host sends.** Tool results are objects, a plugin's agent is called
   `groundtruth:<name>`, and only hooks get the `CLAUDE_*` variables. Three guards passed their tests for four
   releases on inputs no host sends. `test/helpers/session.mjs` reproduces an installed session: use it.
+- **A hook does nothing in a session that runs no check.** The host runs them in every session that has the plugin.
+  Every hook starts with `await enter()`, which ends the process there. What turns the guards on is in
+  `core/lib/session.mjs`. Nothing that a command or an agent can do may turn them off.
 - **Clones stay outside the project tree.** A repository inside a project is loaded as project
   configuration the moment an agent reads a file in it. `core/lib/paths.mjs` keeps the two roots
   separate; there is a test asserting it.

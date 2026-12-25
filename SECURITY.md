@@ -105,15 +105,29 @@ close our template and emit its own.
 
 ### 3. Hooks (defence in depth — and **advisory**)
 
-`hooks/hooks.json` registers five scripts:
+`hooks/hooks.json` registers six scripts:
 
 | Hook | Matcher | What it does |
 |---|---|---|
-| `guard-read.mjs` | Read, Glob, Grep | blocks harness config; instruction files inside clones; vendored deps; the generated report |
-| `guard-bash.mjs` | Bash | blocks fetch-and-execute; credential reads; destructive commands; system writes; clone mutation; git against clones; API tokens in commands |
-| `guard-write.mjs` | Write, Edit | blocks writes to skills, agents, commands, hooks, settings — including Groundtruth's own installed copy |
+| `run-scope.mjs` | UserPromptSubmit, PreToolUse on Skill, SubagentStart | nothing is blocked; it keeps the record of whether this session is running a check, which the others go by |
+| `guard-read.mjs` | Read, Glob, Grep | blocks harness config; instruction files inside clones; vendored deps; the generated report; and for a verifier, everything saved by the other agents |
+| `guard-bash.mjs` | Bash | blocks fetch-and-execute; credential reads; destructive commands; system writes; changes to clones and to the state of the run; `git push`; git against clones; API tokens in commands |
+| `guard-write.mjs` | Write, Edit | blocks writes to skills, agents, commands, hooks, settings — including Groundtruth's own installed copy; and to the clones and the record of the run |
 | `scrub-read.mjs` | PostToolUse on Read, Glob, Grep, WebFetch | replaces injected spans in what an agent of this pipeline reads, and in anything read from a clone; keeps the lists of files and pages each agent opened. Your own files are left as they are |
 | `save-result.mjs` | SubagentStop, and PreToolUse on SubagentHandback | nothing is blocked; it checks and files each agent's result, and sends a bad one back with the reasons |
+
+**They act during a check and at no other time.** Claude Code runs a plugin's hooks in every session that has the
+plugin, so each of these first asks whether *this* session is running a check. If not, it does nothing.
+
+- **It begins** when you give the analyze command or Claude opens the skill, before anything is cloned; when a
+  script starts, resumes or clones for a run; or when one of the pipeline's agents starts. The agents themselves are
+  always covered.
+- **It ends** with the first message you send after the run is finished, or after half an hour in which nothing
+  happened in it. `state.mjs finish` alone does not end it, and neither does an agent reporting back, because the
+  session has read what agents wrote about a hostile repository and could have been talked into either.
+- **It expires** after 12 hours without a sign of the run, so a crash cannot leave a session guarded for good.
+- **It belongs to one session**, recorded under `~/.cache/groundtruth/sessions`. Another session is not affected, in
+  the same project either. Moving to another folder changes nothing.
 
 > ### ⚠️ Hooks can be disabled by the project you run in
 >
@@ -147,6 +161,11 @@ Stated plainly, because a tool that overstates its guarantees is worse than one 
   the session's commands, and it is a denylist over command text: `python3 -c`, `base64 -d | sh`, and runtime path
   reconstruction (`os.path.expanduser`, `os.homedir()`) all defeat a pattern list. The structural closure
   available is the sandbox and deny-rule layer in `scripts/install-guardrails.mjs`, which is **opt-in**.
+- **After a check, the session is an ordinary one again.** It still remembers what the agents said. If a repository
+  worries you, start a new session, or `/clear`, before you do anything that matters.
+- **The end of a check rests on telling you from a machine.** Claude Code also sends the hook for your messages when a
+  background agent reports back or another session writes. Those are recognised by the tags Claude Code puts around
+  them, which it does not document. A new kind would count as you, but only once the run is finished.
 - **The guard makes one exception.** A command that is nothing but `node`, a script inside this plugin's own
   `scripts/` folder, and plain arguments skips the checks on clones, git and system folders, because those scripts
   are what touches the clones. An address like `https://github.com/acme/install` used to be refused for the word in
@@ -204,8 +223,8 @@ Stated so nobody has to find them by reading the source:
 - `guard-bash.mjs` cannot be a complete boundary; see above.
 - The gate validates shape and citations, not content correctness. A plausible but false
   `evidence` string passes.
-- Verifier disjointness is enforced in the agent prompts and asserted in the layout invariants, but a
-  subagent reading a sibling's payload is blocked only by the read guard on the state directory, not by
-  anything the agent itself agrees to.
+- Verifier disjointness is enforced in the agent prompts and asserted in the layout invariants. That a verifier
+  cannot open another's saved result rests on the read guard, which is a hook. Which files *inside the clone* each of
+  them reads is up to the prompt.
 - `.npmignore` is absent and `package.json.files` is the contract; a `files` omission is caught by
   `scripts/check-pack.mjs` in CI, not at install time.

@@ -166,20 +166,24 @@ export function canonicalUrl(value) {
 
 // The pages one agent opened, from the log the fetch hook keeps. By agent id: a page that somebody else opened,
 // or that this kind of agent opened last month, is not something this agent saw.
+// An address that answered with an error, or sent the agent elsewhere, showed it no page. Six of those counted as
+// opened in the first real run.
 function fetchedBy(agentId) {
-  const pages = new Set();
+  const pages = new Map();
   try {
     for (const line of readFileSync(join(stateRoot(), 'fetches.jsonl'), 'utf8').split('\n').filter(Boolean)) {
       try {
         const entry = JSON.parse(line);
-        if (entry.agent_id === agentId) for (const url of entry.urls) pages.add(url);
+        if (entry.agent_id !== agentId) continue;
+        const loaded = entry.code >= 200 && entry.code < 300;
+        for (const url of entry.urls) if (loaded || !pages.has(url)) pages.set(url, loaded ? null : entry.code ?? 'no answer');
       } catch { /* a truncated final line */ }
     }
   } catch { /* nothing fetched */ }
   return pages;
 }
 
-// Web pages behind a verdict. `known` is the set they must come from.
+// Web pages behind a verdict. `known` holds the ones they must come from, and may say why one does not count.
 function checkCitedUrls(errors, where, verdict, agent, known, missing) {
   const urls = verdict.cited_urls ?? [];
   if (!Array.isArray(urls)) {
@@ -196,6 +200,7 @@ function checkCitedUrls(errors, where, verdict, agent, known, missing) {
     const url = canonicalUrl(raw);
     if (!url) fail(errors, `${where}.cited_urls: ${JSON.stringify(raw)} is not an https address`);
     else if (known && !known.has(url)) fail(errors, `${where}.cited_urls: ${url} ${missing}`);
+    else if (known instanceof Map && known.get(url) !== null) fail(errors, `${where}.cited_urls: ${url} did not load for this agent (${known.get(url)}), so it shows nothing. Cite a page that did, or mark the claim unverifiable`);
     else good.push(url);
   }
   return good;

@@ -112,8 +112,9 @@ export default ({ test, assert }) => {
         tool_name: 'Read',
         tool_input: { file_path: join(dir, 'clones', KEY, 'src/index.ts') },
         tool_response: 'export {};\n',
-        agent_id: 'technical-verifier',
-      }, env);
+        agent_id: 'a1',
+        agent_type: 'groundtruth:technical-verifier',
+      }, { ...env, HOME: dir });
 
       assert.ok(!result.systemMessage, 'hook should not have flagged clean content');
 

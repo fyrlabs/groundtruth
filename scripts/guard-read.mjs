@@ -13,10 +13,30 @@
 
 import { existsSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
-import { allow, cloneRoot, deny, logEvent, readStdin, stateRoot, toolInputPath } from './hook-lib.mjs';
+import { agentName, isPipelineAgent } from '../core/lib/agents.mjs';
+import { allow, cloneRoot, deny, enter, logEvent, stateRoot, toolInputPath } from './hook-lib.mjs';
 import { canonical, contains, relativeTo } from './hook-paths.mjs';
 
-const { tool_input: input = {}, tool_name: tool = 'Read' } = await readStdin();
+const { tool_input: input = {}, tool_name: tool = 'Read', agent_type: agentType } = await enter();
+
+// The three verifiers judge the same claims from different evidence, and the report tells the reader that they do.
+// One of them searched the saved results in a real run and met another's verdict. So of the run's own folder, a
+// verifier may open the list of claims and nothing else. Checked first, because a search without a path has no
+// target below and still covers the whole project, this folder included.
+if (isPipelineAgent(agentType) && /-verifier$/.test(agentName(agentType))) {
+  const state = canonical(stateRoot());
+  // Where the search starts: the path given, and for a pattern the part before its first wildcard.
+  const pattern = tool === 'Glob' ? String(input.pattern || '') : '';
+  const fixed = pattern.split(/[*?[{]/)[0];
+  const start = canonical(resolve(input.file_path || input.path || '.', fixed.slice(0, fixed.lastIndexOf('/') + 1)));
+  const claims = /^repos\/[^/]+\/analysis\.json$/.test(start.slice(state.length + 1).split(sep).join('/'));
+  if ((contains(state, start) && !claims) || contains(start, state) || (pattern.length > fixed.length && pattern.slice(fixed.length).includes('..'))) {
+    logEvent('read-denied-other-result', { path: start, tool });
+    deny('Blocked: this would show you what the other agents found, or files outside the clone. Your verdict counts ' +
+      'because you reached it on your own evidence. Give the path you were given for the clone, or the ANALYSIS file.');
+  }
+}
+
 const target = String(toolInputPath(input) || '');
 if (!target) allow();
 

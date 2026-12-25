@@ -9,7 +9,7 @@
 
 import { ensureStateRoot, repoKey } from '../core/lib/paths.mjs';
 import { cloneRepo } from '../core/lib/clone.mjs';
-import { archiveRepoState, readManifest, setRepoStage, writeJson } from '../core/lib/state.mjs';
+import { archiveRepoState, guardThisSession, readManifest, setRepoStage, writeJson } from '../core/lib/state.mjs';
 import { describeRevision } from '../core/lib/target.mjs';
 import { declaredVersion } from '../core/lib/version.mjs';
 import { readFileSync } from 'node:fs';
@@ -26,6 +26,9 @@ if (!urls.length) {
   process.stderr.write('usage: clone.mjs <github-url>[@<version>]... [--force] [--json] | clone.mjs --restore <owner.repo>...\n');
   process.exit(1);
 }
+
+// Before anything is fetched: from here on there is hostile text on this machine.
+guardThisSession();
 
 if (process.argv.includes('--restore')) {
   let failed = 0;

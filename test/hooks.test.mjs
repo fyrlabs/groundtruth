@@ -3,21 +3,33 @@
 // revisions of these same guards.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { guardSession } from '../core/lib/session.mjs';
 import { recordRead } from '../scripts/hook-lib.mjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
-const HOME = process.env.HOME || '';
+
+// These cases are about what a guard refuses while a check is running, so they run in a session that has one, in a
+// home folder of their own. When a guard applies at all is the subject of scope.test.mjs.
+const HOME = realpathSync(mkdtempSync(join(tmpdir(), 'gt-home-')));
+process.on('exit', () => rmSync(HOME, { recursive: true, force: true }));
+const IN_A_RUN = { HOME, CLAUDE_CODE_SESSION_ID: 'unit' };
+{
+  const before = process.env.HOME;
+  process.env.HOME = HOME;
+  guardSession({ root: join(HOME, 'state'), run: true }, 'unit');
+  process.env.HOME = before;
+}
 
 function runHook(script, input, { cwd = ROOT, env = {} } = {}) {
   const result = spawnSync(process.execPath, [join(ROOT, 'scripts', script)], {
     input: JSON.stringify(input),
     encoding: 'utf8',
     cwd,
-    env: { ...process.env, ...env },
+    env: { ...process.env, ...IN_A_RUN, ...env },
   });
   const lines = (result.stdout || '').trim().split('\n').filter(Boolean);
   if (lines.length !== 1) {
@@ -254,7 +266,7 @@ export function cloneReadOnlyTests({ test, assert }) {
     const prev = process.env.GROUNDTRUTH_CLONE_DIR;
     process.env.GROUNDTRUTH_CLONE_DIR = cloneDir;
     try {
-      const env = { ...process.env };
+      const env = { ...process.env, ...IN_A_RUN };
       if (cloneDir) env.GROUNDTRUTH_CLONE_DIR = cloneDir;
       else delete env.GROUNDTRUTH_CLONE_DIR;
       const out = spawnSync(process.execPath, [join(ROOT, 'scripts', 'guard-bash.mjs')], {

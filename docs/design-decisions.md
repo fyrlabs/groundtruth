@@ -311,6 +311,10 @@ every subagent, collapsing the tiers and running reconciliation on Haiku. A hook
 `tool_input.model` at dispatch: viable as an override, but hooks are advisory and it cannot repair an
 omitted parameter, so it is not the primary mechanism.
 
+**Amended in 0.4.2.** The provenance record keeps what was set apart from what ran. A real run named two models that the
+session did not offer and that had never been used. The host now tells a hook which model an agent is on, so `model` holds
+that or nothing, and `model_configured` holds the setting.
+
 **Tradeoff.** Reproducibility requires pinning. The run records the alias requested, the resolved
 model, and the client version, captured at install rather than self-reported — a subagent cannot
 reliably report its own resolved model.
@@ -330,6 +334,8 @@ are the second line. Managed settings only: not available to an open-source plug
 **Tradeoff.** A hostile project can disable hooks. Layers 1 and 2 — clone placement and validator
 enforcement — still hold, and that is stated in both the code and the docs. Since 0.4.1 results are saved by a
 hook (18), so with hooks off nothing is filed: the run stops instead of finishing unchecked.
+
+**Amended in 0.4.2.** The hooks act only in a session that is running a check. See 21.
 
 ## 13. The core is harness-neutral; the plugin is one adapter
 
@@ -568,3 +574,37 @@ later line, and citations are checked by line.
 **Alternatives considered.** Running it on every read in the session: rejected for the reason above.
 
 **Tradeoff.** A hostile file that the user opens outside a clone and outside this pipeline is not scrubbed.
+
+---
+
+## 21. The hooks act only in the session that is running a check, and only a person ends that
+
+**Decision.** Each Claude Code session has a record of its own under `~/.cache/groundtruth/sessions`. The analyze skill,
+the scripts that move a run forward and the start of a pipeline agent turn the guards on for that session. A message from
+a person turns them off, once the run is finished or has been silent for half an hour. Twelve hours without a sign of the
+run end them in any case. With no record, every hook exits at once. The pipeline's own agents are covered regardless.
+
+**Reasoning.** A plugin's hooks run in every session that has the plugin. The command guard was written as if it only ran
+beside the pipeline, so it refused `git push`, inline scripts and ordinary copies in projects that had nothing to do with
+it. People switch such a plugin off, and then it guards nothing.
+
+Four things had to hold at once. *A crash must not leave the guards on:* hence the two time limits. *Another session must
+not be caught:* hence a record per session and not a flag in the project, which two sessions share. *Changing folder must
+not switch them off:* hence a place that does not depend on the folder. The host gives hooks and shell commands the same
+session id, and the scripts now find their run through it as well. *A hostile repository must not switch them off:* the
+agents that read it have no shell, but their words reach the session that has one. Whatever that session can do by itself,
+it can be talked into, `state.mjs finish` included. A message from the user is the one event it cannot produce.
+
+The guard on commands also decides differently what a clone is. It took every path with `groundtruth` in it for one, and so
+refused work in this plugin's own source. It now resolves each word of a command to the file it names. Compared over some
+400 commands, nothing that touches a clone is let through that was refused before.
+
+**Alternatives considered.** Going by the run's status in the project: rejected, it catches other sessions there, misses the
+time before the run exists, and ends with a command. Ending when the run is finished: rejected for the reason above.
+Ending with the turn: rejected, a background agent starts a new one by reporting back. Guarding only the pipeline's agents:
+rejected, they have no shell, so the command guard would never act. Letting `git push` through during a check when it is
+about another folder: rejected, pushing the user's code somewhere else is what an injected instruction would ask for.
+
+**Tradeoff.** In a session that is running a check, the user's own `git push` waits until the check is over and they have
+written again. That includes one message that asks for both. The refusal says so. Whether a prompt comes from a person is
+read from tags that the host does not document.

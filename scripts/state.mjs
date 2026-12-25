@@ -6,11 +6,15 @@ import { join } from 'node:path';
 import { ensureStateRoot, paths } from '../core/lib/paths.mjs';
 import {
   emptyState, activeRunDir, loadState, saveState, startRun, nextStepFor, logError,
-  readJson, readManifest, readPayload, setRepoStage, repoProgress, updateState, writeJson,
+  guardThisSession, readJson, readManifest, readPayload, setRepoStage, repoProgress, updateState, writeJson,
 } from '../core/lib/state.mjs';
 import { issueTicket } from '../core/lib/results.mjs';
+import { forgetLeftRun } from '../core/lib/session.mjs';
 
+const [cmd, ...rest] = process.argv.slice(2);
+if (cmd === 'start') forgetLeftRun();
 ensureStateRoot();
+if (['start', 'approve', 'ticket'].includes(cmd)) guardThisSession();
 
 function readProfile(key) {
   try {
@@ -29,7 +33,6 @@ function writeManifest(key, record) {
   writeJson(join(dir, 'manifest.json'), record);
 }
 
-const [cmd, ...rest] = process.argv.slice(2);
 const flag = (name) => {
   const i = rest.indexOf(`--${name}`);
   return i === -1 ? '' : rest[i + 1] || '';

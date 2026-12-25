@@ -123,6 +123,12 @@ guessing produces silent skips.
 If resuming, ask `state.mjs progress <owner.repo>` which stages are saved, and dispatch only the others. Do
 not rely on anything you remember from earlier in the conversation.
 
+**From here until the run is over, this plugin's hooks guard your session.** They refuse `git push`, inline
+interpreter code, writes to the clones and the like, in your own work too, because you are about to read what
+others say about a repository nobody vetted. Do not look for another way to do what was refused. The guards stop
+with the first message the user sends after `state.mjs finish`. If the user drops the run half-way, run
+`state.mjs finish` as well, and say that what was refused will work once they write again.
+
 ## Step 1 — Classify
 
 Read the registry (`node ${CLAUDE_PLUGIN_ROOT}/scripts/state.mjs registry`) and split targets:
@@ -136,7 +142,7 @@ Then record the run:
 node ${CLAUDE_PLUGIN_ROOT}/scripts/state.mjs start --targets "<comma-separated>" --new "<list>" --known "<list>"
 ```
 
-Then record the models you resolved, so a report can state which model each agent was asked to run on. This
+Then record the models you resolved, so a report can state which model was set for each agent. This
 comes after `start`, which opens a fresh record:
 
 ```bash
@@ -409,7 +415,7 @@ the right choice if you have already picked a model you trust.
 
 Prefer aliases by default: a pinned ID goes stale silently, and `sonnet` resolves to different versions
 on the Anthropic API, AWS, Bedrock, and Foundry, so pinning hands some users a model nobody chose. Either
-way the resolution is recorded in state, so a published report can say what was asked for.
+way the resolution is recorded in state, next to the model Claude Code says each agent ran on.
 
 ## Non-negotiables
 

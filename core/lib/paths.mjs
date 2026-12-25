@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { sessionRoot } from './session.mjs';
 import { parseTarget } from './target.mjs';
 
 // core/lib/paths.mjs -> core/ -> <plugin root>
@@ -38,8 +39,12 @@ export function stateRoot() {
   const override = process.env.GROUNDTRUTH_STATE_DIR;
   if (override) return resolve(override);
 
-  // An existing run decides. A hook runs wherever the session's shell last moved to, and the host tells it
-  // which project it belongs to.
+  // The run this session is on. The shell keeps the folder it last moved to, so a run that was looked for from
+  // there was reported as never having happened.
+  const own = sessionRoot();
+  if (own) return own;
+
+  // Then an existing run. The host tells a hook which project it belongs to, and does not tell a shell command.
   for (const base of [process.cwd(), process.env.CLAUDE_PROJECT_DIR].filter(Boolean)) {
     for (const dir of SKILL_DIRS) {
       const candidate = join(resolve(base), dir);
